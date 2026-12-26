@@ -17,29 +17,35 @@ To run it on a computer: `npm start`, then open http://localhost:8080. Keys D, F
 3. It works out the bar lines and whether the feel is straight or triplet, then settles each hit on the grid, or leaves it where it was played.
 4. It estimates each sound's pitch, length and loudness.
 
-`js/chart.js` then picks tiles for the chosen level. Low levels favour strong beats, high levels take nearly every note. Higher notes lean right, long notes become holds, and louder sections get busier. Every row holds exactly one tile, so you never need two fingers at once; on the higher levels piano chords are played one note after another instead. From Ultimate up, loud passages that have gaps are filled with extra tiles on the beat grid.
+`js/chart.js` then lays the song on a four-lane grid. Every row is an even step of the beat and holds one tile or none, and every tile is the same size. Low levels use slow rows and favour strong beats; high levels split the beat finer and fill nearly every row. Higher notes lean right, and louder sections get busier. On fast levels, empty rows in loud passages are filled too, and piano chords are played one note after another.
 
 | Level | Tiles a second (typical) |
 | --- | --- |
 | Easy | 2 |
-| Moderate | 2.7 |
-| Medium | 3.5 |
+| Moderate | 2.6 |
+| Medium | 3.3 |
 | Hard | 4 |
 | Extra Hard | 5 |
 | Ultimate | 6 to 7 |
 | Extreme | 7 to 8 |
-| Demon | 9 to 11 |
+| Demon | 8 to 14 |
 
-Slow or sparse piano pieces top out lower. Tiles also fall faster and timing gets stricter at every step.
+Slow or sparse piano pieces top out lower.
+
+## Playing
+
+- The song is silent until you tap. Each tap plays its own piece of the music, up to the next tile.
+- A tile counts whenever you tap it while it is on the screen. The closer it is to the red line, the more points: 100 for perfect down to 50.
+- You lose a life by tapping an empty square, or by letting a tile slide off the bottom.
 
 ## Tests
 
-`npm test` renders songs with exactly known beat times (swing, waltz, drifting tempo, quiet intro and more) and checks the scanner finds them within a few milliseconds, then checks that every chart has one tile per row and that each level is harder than the last.
+`npm test` renders songs with exactly known beat times (swing, waltz, drifting tempo, quiet intro and more) and checks the scanner finds them within a few milliseconds, then checks that tiles sit on an even grid, that every note belongs to exactly one tap, and that each level is harder than the last.
 
 ## Files
 
 - `js/main.js` screens, `js/game.js` board and scoring, `js/audio.js` sound and timing, `js/store.js` saved songs and scores, `js/library.js` built-in songs
-- `tools/build_scores.py` converts the piano MIDI files to `assets/scores`
+- `tools/build_scores.py` converts the piano MIDI files to `assets/pieces`
 - `CREDITS.md` where the music and sounds come from
 
 Songs you add are stored only in the browser on your device.

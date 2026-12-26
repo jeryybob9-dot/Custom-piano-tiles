@@ -95,14 +95,25 @@ def convert(path, speed, ring, repeat=1):
         t = seconds(start) - lead
         notes.append([round(t * 1000), round((seconds(end) - lead - t + ring) * 1000), note, round(max(20, min(100, touch))), hand, m])
     length = max(n[0] + n[1] for n in notes)
+    # Every beat of the bar as written, so the tile grid follows tempo changes.
+    end_tick = max(r[1] for r in raw)
+    num, den = sigs[-1][1]
+    step = round(ppq * 4 / den * (3 if den == 8 and num > 3 and num % 3 == 0 else 1))
+    start_tick = raw[0][0] // step * step
+    beats = [round((seconds(t) - lead) * 1000) for t in range(start_tick, end_tick + step, step)]
+    meter = num // 3 if den == 8 and num > 3 and num % 3 == 0 else num
+    bar_ticks = step * meter
+    phase = next((i for i in range(meter) if (start_tick + i * step - sigs[-1][0]) % bar_ticks == 0), 0)
     if repeat > 1:
         bar = round(ppq * 4 * sigs[-1][1][0] / sigs[-1][1][1])
         span = max(r[1] for r in raw) - raw[0][0]
         loop = round(seconds(raw[0][0] + -(-span // bar) * bar) * 1000 - lead * 1000)
         notes = [[n[0] + loop * k, *n[1:]] for k in range(repeat) for n in notes]
         length += loop * (repeat - 1)
-    beat = sorted(t[1] for t in tempi[1:])[len(tempi[1:]) // 2] if len(tempi) > 1 else 500000
-    return dict(ring=round(ring * 1000), bpm=round(6e7 / beat * speed), duration=round(length / 1000 + 0.8, 2), notes=notes)
+        count = round((-(-span // bar) * bar) / step)
+        beats = [b + loop * k for k in range(repeat) for b in beats[:count]]
+    gaps = sorted(b - a for a, b in zip(beats, beats[1:]))
+    return dict(bpm=round(60000 / gaps[len(gaps) // 2]), meter=meter, barPhase=phase, beats=beats, duration=round(length / 1000 + 0.8, 2), notes=notes)
 
 
 if __name__ == "__main__":

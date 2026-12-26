@@ -66,7 +66,7 @@ function drawShelves() {
       if (top) {
         const em = document.createElement('em');
         em.innerHTML = STAR.repeat(top.stars);
-        em.append(LEVELS[top.level].name + (top.crown ? ', perfect run' : ''));
+        em.append(LEVELS[top.level].name + (top.crown ? ', every tile' : ''));
         em.setAttribute('aria-label', `${top.stars} stars on ${LEVELS[top.level].name}`);
         key.append(em);
       }
@@ -218,9 +218,11 @@ function drawWave() {
 // ----------------------------------------------------------------- play
 
 const game = new Game($('game'), audio, {
+  hudHeight: () => document.querySelector('.hud').offsetHeight,
   onHud(s) {
     $('score').textContent = s.score.toLocaleString();
-    $('combo').textContent = s.combo > 4 ? `${s.combo} in a row${s.multiplier > 1 ? ` ×${s.multiplier}` : ''}` : '';
+    $('word').textContent = s.word;
+    $('combo').textContent = s.combo > 4 ? `${s.combo} in a row${s.multiplier > 1 ? `, ×${s.multiplier}` : ''}` : '';
     const n = Number.isFinite(s.maxLives) ? s.maxLives : 0;
     $('lives').innerHTML = Array.from({ length: n }, (_, i) => `<i class="${i < s.lives ? '' : 'lost'}"></i>`).join('');
     $('lives').setAttribute('aria-label', n ? `${s.lives} of ${n} lives left` : '');
@@ -238,14 +240,12 @@ function startGame(watch = false) {
   audio.unlock();
   const { song, map, source, chart } = current;
   const settings = store.settings();
-  audio.offset = settings.offset / 1000;
-  const tapped = new Set(watch ? [] : chart.tiles.flatMap((t) => t.play || []));
   $('paused').hidden = true;
   $('count').hidden = true;
   $('bar').style.transform = 'scaleX(0)';
-  $('hint').textContent = watch ? '' : 'Tap Start, then tap each tile as it meets the red line';
+  $('hint').textContent = watch ? '' : 'Each tap plays the music. The closer to the red line, the more points';
   show('stage');
-  game.load({ song: { ...source, tapped }, chart, map, tint: song.tint, settings, watch });
+  game.load({ song: source, chart, map, tint: song.tint, settings, watch });
 }
 
 function finish(r) {
@@ -255,12 +255,12 @@ function finish(r) {
   const old = store.best(song.id, chart.level)?.score || 0;
   const record = saved && store.recordResult(song.id, chart.level, r);
   $('r-stars').innerHTML = [0, 1, 2].map((i) => STAR.replace('<svg', `<svg class="${i < r.stars ? 'won' : ''}"`)).join('');
-  $('r-head').textContent = r.crown ? 'Perfect run' : r.cleared ? 'Song complete' : `Stopped at ${Math.floor(r.part * 100)}%`;
+  $('r-head').textContent = r.crown ? 'Every tile hit' : r.cleared ? 'Song complete' : `Stopped at ${Math.floor(r.part * 100)}%`;
   $('r-song').textContent = `${song.title} on ${LEVELS[chart.level].name}`;
   $('r-score').textContent = r.score.toLocaleString();
   $('r-record').textContent = r.practice ? 'No fail is on, so this score is not saved'
     : record && old ? `New best, up from ${old.toLocaleString()}` : record ? 'First score on this level' : old ? `Your best is ${old.toLocaleString()}` : '';
-  const rows = { Perfect: r.counts.perfect, Great: r.counts.great, Good: r.counts.good, Missed: r.counts.missed, 'In a row': r.bestCombo };
+  const rows = { Perfect: r.counts.perfect, Great: r.counts.great, Good: r.counts.good, 'Off beat': r.counts.off, Missed: r.counts.missed, 'In a row': r.bestCombo };
   $('r-counts').innerHTML = Object.entries(rows).map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
   $('revive').hidden = !r.canRevive;
   show('result');
@@ -270,67 +270,14 @@ function finish(r) {
 
 const LIFE_NOTES = {
   three: 'Win a life back for every 50 tiles in a row.',
-  one: 'The original rule: a single wrong or missed tile ends the song.',
+  one: 'A single wrong tile, or one that gets past you, ends the song.',
   none: 'The song always plays to the end. Scores are not saved.',
 };
 function fillSettings() {
   const s = store.settings();
   document.querySelector(`[name=lives][value=${s.lives}]`).checked = true;
   $('lives-note').textContent = LIFE_NOTES[s.lives];
-  $('speed').value = s.speed;
-  $('speed-out').textContent = `${Math.round(s.speed * 100)}%`;
-  $('tick').checked = s.tick;
-  $('offset').value = s.offset;
-  $('offset-out').textContent = `${s.offset} ms`;
 }
-
-/** Eight clicks to tap along with; the middle error is the headphone delay. */
-const tapper = {
-  timer: 0,
-  async start() {
-    await audio.unlock();
-    this.taps = [];
-    this.t0 = audio.ctx.currentTime + 0.5;
-    this.nodes = [];
-    for (let i = 0; i < 10; i++) {
-      const o = audio.ctx.createOscillator();
-      const g = audio.ctx.createGain();
-      const t = this.t0 + i * 0.6;
-      o.frequency.value = i % 4 ? 900 : 1300;
-      g.gain.setValueAtTime(0, 0);
-      g.gain.setValueAtTime(0.4, t);
-      g.gain.exponentialRampToValueAtTime(0.001, t + 0.07);
-      o.connect(g).connect(audio.ctx.destination);
-      o.start(t);
-      o.stop(t + 0.08);
-      this.nodes.push(o);
-    }
-    this.on = true;
-    $('tapper').classList.add('live');
-    $('tapper').textContent = 'Tap here on every click';
-    this.timer = setTimeout(() => this.stop(true), 6700);
-  },
-  tap() {
-    const out = audio.ctx.outputLatency;
-    const device = Number.isFinite(out) && out > 0 && out < 0.6 ? out : audio.ctx.baseLatency || 0;
-    const at = audio.ctx.currentTime - this.t0 - device;
-    const beat = Math.round((at - 0.1) / 0.6);
-    if (beat >= 2) this.taps.push(at - beat * 0.6);
-  },
-  stop(done) {
-    if (!this.on) return;
-    this.on = false;
-    clearTimeout(this.timer);
-    for (const o of this.nodes) { try { o.stop(); } catch { /* ended */ } }
-    $('tapper').classList.remove('live');
-    $('tapper').textContent = 'Measure it again';
-    if (!done) return;
-    if (this.taps.length < 5) { $('tapper').textContent = 'Not enough taps. Try again'; return; }
-    const mid = this.taps.sort((a, b) => a - b)[this.taps.length >> 1] * 1000;
-    store.saveSettings({ offset: Math.min(350, Math.max(-100, Math.round(mid / 5) * 5)) });
-    fillSettings();
-  },
-};
 
 // --------------------------------------------------------------- wiring
 
@@ -361,18 +308,12 @@ $('confirm').onclose = async () => {
   goHome();
 };
 $('open-settings').onclick = () => { fillSettings(); $('settings').showModal(); };
-$('settings').onclose = () => tapper.stop(false);
 $('settings').oninput = (e) => {
   if (e.target.name === 'lives') store.saveSettings({ lives: e.target.value });
-  if (e.target.id === 'speed') store.saveSettings({ speed: Number(e.target.value) });
-  if (e.target.id === 'tick') store.saveSettings({ tick: e.target.checked });
-  if (e.target.id === 'offset') store.saveSettings({ offset: Number(e.target.value) });
   fillSettings();
 };
-$('tapper').onpointerdown = () => { if (tapper.on) tapper.tap(); };
-$('tapper').onclick = () => { if (!tapper.on) tapper.start(); };
 
-document.addEventListener('visibilitychange', () => { if (document.hidden) { game.pause(); tapper.stop(false); } });
+document.addEventListener('visibilitychange', () => { if (document.hidden) game.pause(); });
 document.addEventListener('gesturestart', (e) => e.preventDefault());
 window.addEventListener('resize', () => { if (!$('sheet').hidden) drawWave(); });
 const board = document.querySelector('.board');

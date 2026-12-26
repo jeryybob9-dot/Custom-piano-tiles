@@ -1,6 +1,6 @@
 // The songs that come with the app. Sources and licences: CREDITS.md
 
-const score = (id, title, by, tint) => ({ id, title, by, tint, kind: 'score', url: `assets/scores/${id}.json` });
+const score = (id, title, by, tint) => ({ id, title, by, tint, kind: 'score', url: `assets/pieces/${id}.json` });
 const track = (id, title, by, tint) => ({ id, title, by, tint, kind: 'track', url: `assets/songs/${id}.mp3` });
 
 export const SHELVES = [

@@ -81,7 +81,7 @@ function write(key, value) {
   try { localStorage.setItem(`cpt.${key}`, JSON.stringify(value)); } catch { /* memory only */ }
 }
 
-const DEFAULTS = { level: 0, lives: 'three', speed: 1, tick: false, offset: 0 };
+const DEFAULTS = { level: 0, lives: 'three' };
 export const settings = () => ({ ...DEFAULTS, ...read('settings', {}) });
 export const saveSettings = (patch) => write('settings', { ...settings(), ...patch });
 

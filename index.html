@@ -83,8 +83,8 @@
     <button id="pause" aria-label="Pause"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14"/></svg></button>
     <output id="score">0</output>
     <div id="lives" role="img"></div>
+    <p class="tally" aria-hidden="true"><span id="word"></span><span id="combo"></span></p>
   </div>
-  <div id="combo" aria-hidden="true"></div>
   <p id="hint"></p>
   <div id="count" role="status" hidden></div>
   <div id="paused" class="cover" hidden>
@@ -122,14 +122,6 @@
       </div>
       <p id="lives-note"></p>
     </fieldset>
-    <label class="row">Tile speed <output id="speed-out"></output><input id="speed" type="range" min="0.7" max="1.5" step="0.05"></label>
-    <label class="row check">Click on every tap <input id="tick" type="checkbox"></label>
-    <div class="row">
-      <label for="offset">Sound delay</label> <output id="offset-out"></output>
-      <input id="offset" type="range" min="-100" max="350" step="5">
-      <p>Raise this if you use Bluetooth headphones and taps feel out of time.</p>
-      <button type="button" id="tapper">Measure it for me</button>
-    </div>
     <button class="big">Done</button>
     <p class="credits">Piano pieces are public domain, engraved by Mutopia Project volunteers. Piano sound: Salamander Grand by Alexander Holm (CC BY 3.0). Bands and beats: Kevin MacLeod and Alexander Nakarada, from FreePD (CC0).</p>
   </form>
