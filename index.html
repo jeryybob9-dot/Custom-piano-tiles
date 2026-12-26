@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Custom Piano Tiles</title>
+<meta name="claude:search" content="A falling piano tiles rhythm game for iPhone. Players tap black tiles in four white lanes in time with the music, choose from built-in piano pieces and band tracks, or add their own MP3, which is scanned for its beat and turned into tiles. Eight difficulty levels from Easy to Demon. The look is red felt, white piano keys and black lacquer.">
+<meta name="description" content="A piano tiles game that turns any MP3 into a level, timed to its real beat.">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#8e1230">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Piano Tiles">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="assets/icon-192.png">
+<link rel="apple-touch-icon" href="assets/icon-180.png">
+<link rel="preload" href="assets/font/gabarito.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+
+<main id="home" class="screen">
+  <header>
+    <h1>Custom Piano Tiles</h1>
+    <button id="open-settings" class="round" aria-label="Settings">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg>
+    </button>
+  </header>
+  <div class="board">
+    <i style="grid-area:1/4"></i><i style="grid-area:3/1"></i><i style="grid-area:3/3/4/4"></i><i class="gone" style="grid-area:1/1"></i>
+    <label class="add">
+      <input id="file" type="file" accept="audio/*,.mp3,.m4a,.wav" multiple>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>
+      <span>Add your MP3</span>
+    </label>
+  </div>
+  <p id="notice" role="status"></p>
+  <div id="shelves"></div>
+  <footer>Your songs stay on this device. Nothing is uploaded.</footer>
+</main>
+
+<section id="sheet" class="screen" hidden aria-labelledby="sheet-title">
+  <header>
+    <button id="sheet-back" class="round" aria-label="Back to songs"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <button id="sheet-delete" class="text" hidden>Delete song</button>
+  </header>
+  <div class="title">
+    <h2 id="sheet-title"></h2>
+    <p id="sheet-by"></p>
+  </div>
+  <canvas id="wave" aria-hidden="true"></canvas>
+  <div class="panel">
+    <div id="scan">
+      <h3 id="scan-stage" role="status"></h3>
+      <div class="bar"><b id="scan-bar"></b></div>
+      <p id="scan-note"></p>
+    </div>
+    <div id="setup" hidden>
+      <div class="level">
+        <h3 id="level-name"></h3>
+        <p id="level-note"></p>
+      </div>
+      <div class="steps">
+        <div id="steps" aria-hidden="true"></div>
+        <input id="level" type="range" min="0" max="7" step="1" aria-label="Difficulty">
+      </div>
+      <dl>
+        <div><dt>Tiles</dt><dd id="s-tiles"></dd></div>
+        <div><dt>Per second</dt><dd id="s-rate"></dd></div>
+        <div><dt>Beats a minute</dt><dd id="s-bpm"></dd></div>
+        <div><dt>Your best</dt><dd id="s-best"></dd></div>
+      </dl>
+      <button id="play" class="big">Play</button>
+      <button id="watch" class="text">Watch it played</button>
+    </div>
+  </div>
+</section>
+
+<section id="stage" class="screen" hidden aria-label="Game board">
+  <canvas id="game"></canvas>
+  <div class="hud">
+    <div class="track"><b id="bar"></b><i style="left:33.3%"></i><i style="left:66.6%"></i><i style="left:100%"></i></div>
+    <button id="pause" aria-label="Pause"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14"/></svg></button>
+    <output id="score">0</output>
+    <div id="lives" role="img"></div>
+  </div>
+  <div id="combo" aria-hidden="true"></div>
+  <p id="hint"></p>
+  <div id="count" role="status" hidden></div>
+  <div id="paused" class="cover" hidden>
+    <h2>Paused</h2>
+    <button id="resume" class="big light">Resume</button>
+    <button id="restart" class="text">Start over</button>
+    <button id="leave" class="text">Leave song</button>
+  </div>
+</section>
+
+<section id="result" class="screen" hidden>
+  <div class="stars" id="r-stars"></div>
+  <h2 id="r-head"></h2>
+  <p id="r-song"></p>
+  <strong id="r-score"></strong>
+  <p id="r-record"></p>
+  <dl id="r-counts"></dl>
+  <div class="actions">
+    <button id="revive" class="big light">Keep going from here</button>
+    <button id="again" class="big light">Play again</button>
+    <button id="r-level" class="text">Change difficulty</button>
+    <button id="r-home" class="text">All songs</button>
+  </div>
+</section>
+
+<dialog id="settings" aria-labelledby="set-title">
+  <form method="dialog">
+    <h2 id="set-title">Settings</h2>
+    <fieldset>
+      <legend>Mistakes</legend>
+      <div class="pick">
+        <label><input type="radio" name="lives" value="three"><span>3 lives</span></label>
+        <label><input type="radio" name="lives" value="one"><span>1 life</span></label>
+        <label><input type="radio" name="lives" value="none"><span>No fail</span></label>
+      </div>
+      <p id="lives-note"></p>
+    </fieldset>
+    <label class="row">Tile speed <output id="speed-out"></output><input id="speed" type="range" min="0.7" max="1.5" step="0.05"></label>
+    <label class="row check">Click on every tap <input id="tick" type="checkbox"></label>
+    <div class="row">
+      <label for="offset">Sound delay</label> <output id="offset-out"></output>
+      <input id="offset" type="range" min="-100" max="350" step="5">
+      <p>Raise this if you use Bluetooth headphones and taps feel out of time.</p>
+      <button type="button" id="tapper">Measure it for me</button>
+    </div>
+    <button class="big">Done</button>
+    <p class="credits">Piano pieces are public domain, engraved by Mutopia Project volunteers. Piano sound: Salamander Grand by Alexander Holm (CC BY 3.0). Bands and beats: Kevin MacLeod and Alexander Nakarada, from FreePD (CC0).</p>
+  </form>
+</dialog>
+
+<dialog id="confirm" aria-labelledby="confirm-text">
+  <form method="dialog">
+    <h2 id="confirm-text"></h2>
+    <button class="big" value="yes">Delete song</button>
+    <button class="text" value="no">Keep it</button>
+  </form>
+</dialog>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+{
+  "name": "custom-piano-tiles",
+  "private": true,
+  "description": "A piano tiles game that turns any MP3 into a level, timed to its real beat.",
+  "scripts": {
+    "start": "python3 -m http.server 8080",
+    "test": "node --test tests/*.test.js"
+  }
+}
