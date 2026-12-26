@@ -17,22 +17,24 @@ To run it on a computer: `npm start`, then open http://localhost:8080. Keys D, F
 3. It works out the bar lines and whether the feel is straight or triplet, then settles each hit on the grid, or leaves it where it was played.
 4. It estimates each sound's pitch, length and loudness.
 
-`js/chart.js` then picks tiles for the chosen level. Low levels favour strong beats, high levels take nearly every note. Higher notes lean right, long notes become holds, and louder sections get busier. From Ultimate up, loud passages that have gaps are filled with extra tiles on the beat grid.
+`js/chart.js` then picks tiles for the chosen level. Low levels favour strong beats, high levels take nearly every note. Higher notes lean right, long notes become holds, and louder sections get busier. Every row holds exactly one tile, so you never need two fingers at once; on the higher levels piano chords are played one note after another instead. From Ultimate up, loud passages that have gaps are filled with extra tiles on the beat grid.
 
 | Level | Tiles a second (typical) |
 | --- | --- |
 | Easy | 2 |
 | Moderate | 2.7 |
-| Medium | 3.6 |
-| Hard | 4.5 |
-| Extra Hard | 5.5 |
-| Ultimate | 7.5 |
-| Extreme | 9 |
-| Demon | 10 to 12 |
+| Medium | 3.5 |
+| Hard | 4 |
+| Extra Hard | 5 |
+| Ultimate | 6 to 7 |
+| Extreme | 7 to 8 |
+| Demon | 9 to 11 |
+
+Slow or sparse piano pieces top out lower. Tiles also fall faster and timing gets stricter at every step.
 
 ## Tests
 
-`npm test` renders songs with exactly known beat times (swing, waltz, drifting tempo, quiet intro and more) and checks the scanner finds them within a few milliseconds, then checks that every chart is playable and that each level is harder than the last.
+`npm test` renders songs with exactly known beat times (swing, waltz, drifting tempo, quiet intro and more) and checks the scanner finds them within a few milliseconds, then checks that every chart has one tile per row and that each level is harder than the last.
 
 ## Files
 

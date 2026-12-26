@@ -80,23 +80,13 @@ export class Game {
     if (this.state && this.state !== 'idle') this.draw();
   }
 
-  /** Each tile reaches up to where the next one begins, so runs climb like a staircase. */
+  /** Each tile reaches up to where the next one begins and no further, so every row holds one tile. */
   sizeTiles() {
     const { tiles } = this;
-    let next = Infinity;
-    for (let i = tiles.length - 1; i >= 0; i--) {
-      const t = tiles[i];
-      if (i + 1 < tiles.length && tiles[i + 1].t > t.t + 0.001) next = tiles[i + 1].t;
-      const room = clamp((next - t.t) * this.speed, this.short, this.tall);
-      t.h = t.hold ? Math.max(this.tall, t.hold * this.speed + this.short) : room;
-    }
-    // Two tiles in one lane never overlap.
-    const above = new Array(LANES).fill(Infinity);
-    for (let i = tiles.length - 1; i >= 0; i--) {
-      const t = tiles[i];
-      t.h = Math.min(t.h, Math.max(18, (above[t.lane] - t.t) * this.speed - 3));
-      above[t.lane] = t.t;
-    }
+    tiles.forEach((t, i) => {
+      const room = i + 1 < tiles.length ? (tiles[i + 1].t - t.t) * this.speed : Infinity;
+      t.h = Math.min(room, t.hold ? Math.max(this.tall, t.hold * this.speed + this.short) : this.tall);
+    });
   }
 
   /** Bottom edge of a tile. At its moment, the tile sits across the line. */
