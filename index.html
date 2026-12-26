@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Custom Piano Tiles</title>
-<meta name="claude:search" content="A falling piano tiles rhythm game for iPhone. Players tap black tiles in four white lanes in time with the music, choose from built-in piano pieces and band tracks, or add their own MP3, which is scanned for its beat and turned into tiles. Eight difficulty levels from Easy to Demon. The look is red felt, white piano keys and black lacquer.">
+<meta name="claude:search" content="A falling piano tiles rhythm game for iPhone. Players tap black tiles in four white lanes in time with the music, choose from built-in piano pieces and band tracks, or add their own MP3, which is scanned for its beat and turned into tiles. Eight difficulty levels from Easy to Demon, and five modes: Arcade, Rush, Classic, Zen and Relay. The look is red felt, white piano keys and black lacquer.">
 <meta name="description" content="A piano tiles game that turns any MP3 into a level, timed to its real beat.">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#8e1230">
@@ -56,6 +56,9 @@
       <p id="scan-note"></p>
     </div>
     <div id="setup" hidden>
+      <div id="modes" class="pick" role="radiogroup" aria-label="Game mode"></div>
+      <p id="mode-note"></p>
+      <div id="options" class="pick" role="radiogroup" aria-label="Length"></div>
       <div class="level">
         <h3 id="level-name"></h3>
         <p id="level-note"></p>
@@ -64,11 +67,11 @@
         <div id="steps" aria-hidden="true"></div>
         <input id="level" type="range" min="0" max="7" step="1" aria-label="Difficulty">
       </div>
-      <dl>
+      <dl id="facts">
         <div><dt>Tiles</dt><dd id="s-tiles"></dd></div>
         <div><dt>Per second</dt><dd id="s-rate"></dd></div>
         <div><dt>Beats a minute</dt><dd id="s-bpm"></dd></div>
-        <div><dt>Your best</dt><dd id="s-best"></dd></div>
+        <div><dt id="s-best-name">Your best</dt><dd id="s-best"></dd></div>
       </dl>
       <button id="play" class="big">Play</button>
       <button id="watch" class="text">Watch it played</button>
@@ -100,12 +103,13 @@
   <h2 id="r-head"></h2>
   <p id="r-song"></p>
   <strong id="r-score"></strong>
+  <p id="r-unit"></p>
   <p id="r-record"></p>
   <dl id="r-counts"></dl>
   <div class="actions">
     <button id="revive" class="big light">Keep going from here</button>
     <button id="again" class="big light">Play again</button>
-    <button id="r-level" class="text">Change difficulty</button>
+    <button id="r-level" class="text">Change mode</button>
     <button id="r-home" class="text">All songs</button>
   </div>
 </section>

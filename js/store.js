@@ -81,25 +81,29 @@ function write(key, value) {
   try { localStorage.setItem(`cpt.${key}`, JSON.stringify(value)); } catch { /* memory only */ }
 }
 
-const DEFAULTS = { level: 0, lives: 'three' };
+const DEFAULTS = { level: 0, lives: 'three', mode: 'arcade', classic: '25', zen: '15' };
 export const settings = () => ({ ...DEFAULTS, ...read('settings', {}) });
 export const saveSettings = (patch) => write('settings', { ...settings(), ...patch });
 
 const bests = () => read('bests', {});
-export const best = (id, level) => bests()[id]?.[level];
+/**
+ * key is the level number for Arcade, or a name such as "rush-3" or "zen-15".
+ * Boards that do not flow with the song share one best across all songs.
+ */
+export const best = (id, key) => bests()[id]?.[key];
 /** Highest level that has earned at least one star. */
 export function topResult(id) {
   const all = bests()[id] || {};
-  const levels = Object.keys(all).map(Number).filter((l) => all[l].stars > 0).sort((a, b) => b - a);
+  const levels = Object.keys(all).filter((k) => /^\d$/.test(k) && all[k].stars > 0).map(Number).sort((a, b) => b - a);
   return levels.length ? { level: levels[0], ...all[levels[0]] } : null;
 }
-export function recordResult(id, level, r) {
+export function recordResult(id, key, r, lowest = false) {
   const all = bests();
-  const old = all[id]?.[level];
-  const record = !old || r.score > old.score;
+  const old = all[id]?.[key];
+  const record = !old || (lowest ? r.score < old.score : r.score > old.score);
   all[id] = {
     ...all[id],
-    [level]: { score: Math.max(r.score, old?.score || 0), stars: Math.max(r.stars, old?.stars || 0), crown: r.crown || !!old?.crown },
+    [key]: { score: record ? r.score : old.score, stars: Math.max(r.stars, old?.stars || 0), crown: r.crown || !!old?.crown },
   };
   write('bests', all);
   return record;

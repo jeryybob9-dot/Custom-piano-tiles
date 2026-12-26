@@ -2,7 +2,7 @@
 // taps are measured against.
 
 const AHEAD = 0.18; // when only watching, schedule notes this far in front, in seconds
-const JOIN = 0.028; // taps this close to seamless carry the recording straight on
+const KEYS = 0.85; // piano volume
 
 export class Audio {
   constructor() {
@@ -10,7 +10,6 @@ export class Audio {
     this.samples = new Map();
     this.voices = new Set();
     this.play = null;
-    this.slice = null;
     this.pending = [];
     this.onInterrupt = () => {};
   }
@@ -23,18 +22,23 @@ export class Audio {
       const Ctx = window.AudioContext || window.webkitAudioContext;
       const ctx = new Ctx({ latencyHint: 'interactive' });
       this.ctx = ctx;
-      this.master = ctx.createGain();
-      this.limiter = ctx.createDynamicsCompressor();
-      this.limiter.threshold.value = -8;
-      this.limiter.ratio.value = 6;
-      this.limiter.attack.value = 0.002;
-      this.limiter.release.value = 0.12;
-      this.master.connect(this.limiter).connect(ctx.destination);
+      // Recordings go straight out. The piano passes a soft ceiling so big
+      // chords never crackle; unlike a compressor it adds no delay to a tap.
       this.music = ctx.createGain();
-      this.music.connect(this.master);
+      this.music.connect(ctx.destination);
       this.keys = ctx.createGain();
-      this.keys.gain.value = 0.9;
-      this.keys.connect(this.master);
+      this.keys.gain.value = KEYS;
+      const curve = new Float32Array(4097);
+      for (let i = 0; i < curve.length; i++) {
+        const x = (i / 2048 - 1) * 4;
+        const v = Math.abs(x);
+        curve[i] = Math.sign(x) * (v < 0.6 ? v : 0.6 + 0.38 * Math.tanh((v - 0.6) / 0.38));
+      }
+      const ceiling = ctx.createWaveShaper();
+      ceiling.curve = curve;
+      const scale = ctx.createGain();
+      scale.gain.value = 0.25; // the curve covers four times full volume
+      this.keys.connect(scale).connect(ceiling).connect(ctx.destination);
       ctx.onstatechange = () => { if (ctx.state !== 'running' && this.play && !this.play.stopped) this.onInterrupt(); };
       if (!navigator.audioSession) this.keepAwake();
     }
@@ -89,13 +93,14 @@ export class Audio {
     src.playbackRate.value = 2 ** ((note - base) / 12);
     const g = ctx.createGain();
     const loud = (velocity / 100) ** 1.7 * 0.95;
-    const end = at + Math.max(0.12, length);
+    // Let notes ring on a little, as if the pedal were half down.
+    const end = at + Math.max(0.3, length);
     g.gain.setValueAtTime(loud, at);
     g.gain.setValueAtTime(loud, end);
-    g.gain.setTargetAtTime(0, end, 0.09);
+    g.gain.setTargetAtTime(0, end, 0.16);
     src.connect(g).connect(this.keys);
     src.start(at, s.head);
-    src.stop(end + 0.6);
+    src.stop(end + 1);
     const voice = { src, g, at };
     this.voices.add(voice);
     src.onended = () => { this.voices.delete(voice); g.disconnect(); };
@@ -109,99 +114,77 @@ export class Audio {
   }
 
   /** One tap on a piano piece: its notes now, and any small notes that follow before the next tile. */
-  strike(notes, tile) {
+  strike(notes, tile, speed = 1) {
     const now = this.ctx.currentTime;
     // The new tile takes over from whatever the last one had left to play.
     for (const v of this.pending) if (v.at > now + 0.01) { try { v.src.stop(); } catch { /* not started */ } }
     this.pending = [];
     for (const [i, wait] of tile.notes) {
       const [, len, note, vel] = notes[i];
-      const v = this.piano(note, vel, wait ? now + wait : 0, len / 1000);
+      const v = this.piano(note, vel, wait ? now + wait / speed : 0, len / 1000);
       if (v && wait) this.pending.push(v);
     }
   }
 
-  /**
-   * One tap on a recording: play the song from this tile's sound up to the next
-   * tile's, then fall silent. If the last tap left off just here, the same
-   * sound simply carries on, so steady playing has no seams.
-   */
-  cut(buffer, from, to) {
-    const { ctx } = this;
-    const now = ctx.currentTime;
-    const old = this.slice;
-    if (old && Math.abs(old.from + (now - old.at) - from) < JOIN && now < old.end) {
-      old.to = to;
-      this.shapeEnd(old);
-      return;
-    }
-    if (old) this.hush(old, 0.012);
-    const src = ctx.createBufferSource();
-    const g = ctx.createGain();
-    src.buffer = buffer;
-    src.connect(g).connect(this.music);
-    // Start a hair early so the front of the sound is whole.
-    const start = Math.max(0, from - 0.006);
-    src.start(now, start);
-    const slice = { src, g, from: start, at: now, to };
-    this.shapeEnd(slice);
-    this.slice = slice;
-  }
-
-  shapeEnd(slice) {
-    const { gain } = slice.g;
-    const now = this.ctx.currentTime;
-    const end = Math.max(now + 0.03, slice.at + (slice.to - slice.from));
-    slice.end = end;
-    gain.cancelScheduledValues(0);
-    if (now - slice.at < 0.004) { gain.setValueAtTime(0, slice.at); gain.linearRampToValueAtTime(1, slice.at + 0.004); } else gain.setValueAtTime(1, now);
-    gain.setValueAtTime(1, Math.max(now + 0.005, end - 0.014));
-    gain.linearRampToValueAtTime(0, end - 0.003);
-    clearTimeout(slice.timer);
-    slice.timer = setTimeout(() => { if (this.slice === slice) this.slice = null; this.hush(slice, 0.005); }, (end - now) * 1000 + 40);
-  }
-
-  hush(slice, seconds) {
+  /** A tap keeps a built-in recording sounding for this long. The song itself never stops or jumps. */
+  open(seconds) {
+    const gate = this.play?.gate;
+    if (!gate) return;
     const t = this.ctx.currentTime;
-    clearTimeout(slice.timer);
-    slice.g.gain.cancelScheduledValues(t);
-    slice.g.gain.setTargetAtTime(0, t, seconds / 3);
-    try { slice.src.stop(t + seconds * 2); } catch { /* ended */ }
-    if (this.slice === slice) this.slice = null;
+    gate.gain.cancelScheduledValues(t);
+    gate.gain.setTargetAtTime(1, t, 0.006);
+    gate.gain.setTargetAtTime(0, t + seconds, 0.09);
   }
 
   /**
-   * Start the clock at a position, which may be negative for a lead-in. The
-   * song itself stays silent and waits for taps, unless aloud is set, which
-   * plays it straight through for someone who is only watching.
+   * Start the clock at a position, which may be negative for a lead-in.
+   *
+   * how    'aloud'  the song plays straight through, whatever the player does
+   *        'tapped' the recording runs on in silence and taps open it up
+   *        'silent' nothing plays by itself; piano taps bring their own notes
+   * rate, climb, top   speed now, gain in speed per second, and highest speed
+   * loop   [from, to] in seconds, to go round for ever
    */
-  start(song, from, aloud) {
+  start(song, from, { how = 'silent', rate = 1, climb = 0, top = rate, loop } = {}) {
     this.stop();
     const { ctx } = this;
-    const now = ctx.currentTime + 0.06;
-    const play = { zero: now - from, stopped: false, next: 0, aloud };
-    this.music.gain.cancelScheduledValues(0);
-    this.music.gain.setValueAtTime(1, ctx.currentTime);
-    this.keys.gain.cancelScheduledValues(0);
-    this.keys.gain.setValueAtTime(0.9, ctx.currentTime);
+    const play = { at: ctx.currentTime + 0.05, from, rate, climb, top, how, heard: how !== 'silent', stopped: false, next: 0 };
+    for (const [bus, v] of [[this.music.gain, 1], [this.keys.gain, KEYS]]) {
+      bus.cancelScheduledValues(0);
+      bus.setValueAtTime(v, ctx.currentTime);
+    }
     this.drift = null;
     this.play = play;
-    if (!aloud) return;
+    if (how === 'silent') return;
     if (song.buffer) {
       const src = ctx.createBufferSource();
+      const gate = ctx.createGain();
       src.buffer = song.buffer;
-      src.connect(this.music);
-      if (from < 0) src.start(play.zero, 0);
-      else src.start(now, from);
+      src.connect(gate).connect(this.music);
+      gate.gain.value = 0;
+      if (how === 'tapped') play.gate = gate;
+      const when = from < 0 ? play.at + this.waitFor(-from) : play.at;
+      if (how === 'aloud') { gate.gain.setValueAtTime(0, when); gate.gain.linearRampToValueAtTime(1, when + (from > 0 ? 0.04 : 0.002)); }
+      if (climb) {
+        src.playbackRate.setValueAtTime(rate, play.at);
+        src.playbackRate.linearRampToValueAtTime(top, play.at + (top - rate) / climb);
+      } else src.playbackRate.value = rate;
+      let offset = Math.max(0, from);
+      if (loop) {
+        [src.loopStart, src.loopEnd] = loop;
+        src.loop = true;
+        if (offset >= loop[1]) offset = loop[0] + ((offset - loop[0]) % (loop[1] - loop[0]));
+      }
+      src.start(when, offset);
       play.src = src;
     } else {
       const { notes } = song.score;
       while (play.next < notes.length && notes[play.next][0] / 1000 < from) play.next++;
       const pump = () => {
-        const until = ctx.currentTime - play.zero + AHEAD;
+        const until = from + ctx.currentTime - play.at + AHEAD;
         for (; play.next < notes.length && notes[play.next][0] / 1000 < until; play.next++) {
           const [t, len, note, vel] = notes[play.next];
-          this.piano(note, vel, play.zero + t / 1000, len / 1000);
+          this.piano(note, vel, play.at + t / 1000 - from, len / 1000);
         }
       };
       pump();
@@ -209,15 +192,46 @@ export class Audio {
     }
   }
 
+  /** How long after starting until the song has moved on by this much. */
+  waitFor(distance) {
+    const { rate, climb } = this.play;
+    return climb ? (Math.sqrt(rate * rate + 2 * climb * distance) - rate) / climb : distance / rate;
+  }
+
+  /** Seconds since start as heard now, or at a past performance.now(). */
+  since(at) {
+    const p = this.play;
+    if (this.drift === null) this.drift = this.ctx.currentTime - performance.now() / 1000;
+    return at / 1000 + this.drift - p.at - (p.heard ? this.latency() : 0);
+  }
+
+  /**
+   * Called once a frame. The audio clock moves in uneven steps, so the board
+   * rides the screen's smooth clock and is only nudged, never jerked, towards
+   * the sound. With nothing playing by itself there is nothing to follow.
+   */
+  settle() {
+    if (!this.play?.heard || this.drift === null) return;
+    const error = this.ctx.currentTime - performance.now() / 1000 - this.drift;
+    if (Math.abs(error) > 0.08) this.drift += error;
+    else this.drift += Math.max(-0.0002, Math.min(0.0002, error * 0.03));
+  }
+
   /** Where the board is in the song right now, or at a past performance.now(). */
   position(at = performance.now()) {
-    if (!this.play) return 0;
-    const { ctx } = this;
-    // The audio clock moves in steps; ride a smooth clock and lean on it gently.
-    const raw = ctx.currentTime - performance.now() / 1000;
-    if (this.drift === null || Math.abs(raw - this.drift) > 0.05) this.drift = raw;
-    else this.drift += (raw - this.drift) * 0.04;
-    return at / 1000 + this.drift - this.play.zero - (this.play.aloud ? this.latency() : 0);
+    const p = this.play;
+    if (!p) return 0;
+    const t = this.since(at);
+    if (t <= 0 || !p.climb) return p.from + t * p.rate;
+    const peak = (p.top - p.rate) / p.climb;
+    const rising = Math.min(t, peak);
+    return p.from + p.rate * rising + (p.climb * rising * rising) / 2 + (t - rising) * p.top;
+  }
+
+  /** Speed the song is running at. */
+  rate() {
+    const p = this.play;
+    return p ? Math.min(p.top, p.rate + p.climb * Math.max(0, this.since(performance.now()))) : 1;
   }
 
   /** How long sound takes to reach the speaker, for keeping the picture with it. */
@@ -239,11 +253,21 @@ export class Audio {
   stop() {
     const p = this.play;
     if (!p) return;
-    if (this.slice) this.hush(this.slice, 0.05);
     this.pending = [];
     p.stopped = true;
     clearInterval(p.timer);
-    try { p.src?.stop(); } catch { /* already ended */ }
+    if (p.src) {
+      // Ease out rather than cutting the wave off, which clicks.
+      const t = this.ctx.currentTime;
+      this.music.gain.cancelScheduledValues(t);
+      const { src } = p;
+      const out = this.music;
+      this.music = this.ctx.createGain();
+      this.music.connect(this.ctx.destination);
+      out.gain.setTargetAtTime(0, t, 0.012);
+      try { src.stop(t + 0.08); } catch { /* already ended */ }
+      src.onended = () => out.disconnect();
+    }
     for (const v of this.voices) { try { v.src.stop(this.ctx.currentTime + 0.05); } catch { /* ended */ } }
     this.voices.clear();
     this.play = null;

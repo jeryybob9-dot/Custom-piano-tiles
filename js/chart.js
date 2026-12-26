@@ -240,5 +240,5 @@ export function buildChart(map, level) {
   const tiles = lay(rows, map, level);
   shareSound(tiles, map);
   const span = tiles.length ? tiles[tiles.length - 1].t - tiles[0].t : 1;
-  return { level, tiles, rows: rows.map((r) => r.t), unit, rate: tiles.length / Math.max(1, span) };
+  return { level, tiles, rows: rows.map((r) => r.t), unit, perBar, rate: tiles.length / Math.max(1, span) };
 }

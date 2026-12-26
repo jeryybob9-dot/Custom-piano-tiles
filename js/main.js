@@ -3,6 +3,7 @@ import { Audio } from './audio.js';
 import { buildChart, mapFromScore, LEVELS } from './chart.js';
 import { Game } from './game.js';
 import { SHELVES, readTags, tintFor } from './library.js';
+import { MODES, modeOf, optionOf } from './modes.js';
 import { mapFor } from './scan.js';
 import * as store from './store.js';
 
@@ -148,7 +149,8 @@ async function openSong(song) {
       stage('listen');
       map = await mapFor(song.id, buffer, (name, p) => live() && stage(name, p));
       if (map.empty) throw new Error('No beats or notes were found. The recording may be silent or very quiet.');
-      source = { buffer };
+      // The player's own songs play straight through. Built-in ones answer to taps.
+      source = { buffer, follow: song.kind === 'mine' ? 'aloud' : 'tapped' };
     }
     if (!live()) return;
     stage('done');
@@ -156,7 +158,7 @@ async function openSong(song) {
     $('scan').hidden = true;
     $('setup').hidden = false;
     $('level').value = store.settings().level;
-    pickLevel();
+    pickMode();
   } catch (e) {
     if (!live()) return;
     $('scan-stage').textContent = 'This song did not load';
@@ -171,10 +173,38 @@ async function load(url) {
   return res;
 }
 
+const chosen = () => {
+  const s = store.settings();
+  const mode = modeOf(s.mode);
+  return { mode, option: optionOf(mode, s[mode.id]) };
+};
+
+/** Where a best score is kept: per song in the flowing modes, shared in the rest. */
+function bestKey({ mode, option }, song, level) {
+  if (mode.id === 'arcade') return [song.id, level];
+  if (mode.id === 'rush') return [song.id, `rush-${level}`];
+  return ['any', `${mode.id}-${option.id}`];
+}
+const showBest = (mode, score) => (mode.id === 'classic' ? `${(score / 1000).toFixed(3)} s` : score.toLocaleString());
+
+const radios = (name, list, on) => list.map((o) => `<label><input type="radio" name="${name}" value="${o.id}"${o.id === on ? ' checked' : ''}><span>${o.label || o.name}</span></label>`).join('');
+
+function pickMode() {
+  const { mode, option } = chosen();
+  $('modes').innerHTML = radios('mode', MODES, mode.id);
+  $('mode-note').textContent = mode.flow ? `${mode.note}.` : `${mode.note}. One wrong tile ends it.`;
+  $('options').hidden = !(mode.options?.length > 1);
+  $('options').innerHTML = mode.options ? radios('option', mode.options, option.id) : '';
+  for (const el of document.querySelectorAll('.level, .steps')) el.hidden = !mode.flow;
+  $('watch').hidden = mode.id !== 'arcade';
+  pickLevel();
+}
+
 function pickLevel() {
   const level = Number($('level').value);
   store.saveSettings({ level });
   const L = LEVELS[level];
+  const pick = chosen();
   current.chart = buildChart(current.map, level);
   $('level-name').textContent = L.name;
   $('level-note').textContent = L.note;
@@ -183,7 +213,11 @@ function pickLevel() {
   $('s-tiles').textContent = current.chart.tiles.length.toLocaleString();
   $('s-rate').textContent = current.chart.rate.toFixed(1);
   $('s-bpm').textContent = Math.round(current.map.bpm);
-  $('s-best').textContent = store.best(current.song.id, level)?.score.toLocaleString() ?? 'None';
+  const top = store.best(...bestKey(pick, current.song, level));
+  $('s-best').textContent = top ? showBest(pick.mode, top.score) : 'None';
+  $('s-best-name').textContent = pick.mode.flow ? 'Your best' : `Your best, ${pick.option.says}`;
+  $('facts').classList.toggle('one', !pick.mode.flow);
+  [...$('facts').children].forEach((el, i) => { el.hidden = i < 3 && !pick.mode.flow; });
   drawWave();
 }
 
@@ -217,17 +251,25 @@ function drawWave() {
 
 // ----------------------------------------------------------------- play
 
+/** Touch the page only where something has changed; this runs on every tap. */
+const shown = {};
+function put(id, text) { if (shown[id] !== text) { shown[id] = text; $(id).textContent = text; } }
+
 const game = new Game($('game'), audio, {
   hudHeight: () => document.querySelector('.hud').offsetHeight,
   onHud(s) {
-    $('score').textContent = s.score.toLocaleString();
-    $('word').textContent = s.word;
-    $('combo').textContent = s.combo > 4 ? `${s.combo} in a row${s.multiplier > 1 ? `, ×${s.multiplier}` : ''}` : '';
+    put('score', s.big);
+    put('word', s.notes[0]);
+    put('combo', s.notes[1]);
     const n = Number.isFinite(s.maxLives) ? s.maxLives : 0;
-    $('lives').innerHTML = Array.from({ length: n }, (_, i) => `<i class="${i < s.lives ? '' : 'lost'}"></i>`).join('');
-    $('lives').setAttribute('aria-label', n ? `${s.lives} of ${n} lives left` : '');
-    document.querySelectorAll('.track i').forEach((el, i) => el.classList.toggle('won', i < s.stars));
-    if (s.state !== 'ready') $('hint').textContent = '';
+    const now = `${s.lives}/${n}/${s.stars}`;
+    if (shown.now !== now) {
+      shown.now = now;
+      $('lives').innerHTML = Array.from({ length: n }, (_, i) => `<i class="${i < s.lives ? '' : 'lost'}"></i>`).join('');
+      $('lives').setAttribute('aria-label', n ? `${s.lives} of ${n} lives left` : '');
+      document.querySelectorAll('.track i').forEach((el, i) => el.classList.toggle('won', i < s.stars));
+    }
+    if (s.state !== 'ready' && !$('hint').hidden) $('hint').hidden = true;
   },
   onProgress(p) { $('bar').style.transform = `scaleX(${p})`; },
   onPause() { $('paused').hidden = false; $('resume').focus({ preventScroll: true }); },
@@ -236,6 +278,14 @@ const game = new Game($('game'), audio, {
 });
 audio.onInterrupt = () => game.pause();
 
+const HINTS = {
+  arcade: 'Tap tiles any time they are on screen. The closer to the red line, the more points',
+  rush: 'It starts at normal speed and never stops climbing',
+  classic: 'Tap the lowest tile each time. The clock starts with your first tap',
+  zen: 'Tap the lowest tile each time. The clock starts with your first tap',
+  relay: 'Reach 50 tiles before the clock runs out to win 8 more seconds',
+};
+
 function startGame(watch = false) {
   audio.unlock();
   const { song, map, source, chart } = current;
@@ -243,24 +293,43 @@ function startGame(watch = false) {
   $('paused').hidden = true;
   $('count').hidden = true;
   $('bar').style.transform = 'scaleX(0)';
-  $('hint').textContent = watch ? '' : 'Each tap plays the music. The closer to the red line, the more points';
+  const { mode, option } = watch ? { mode: MODES[0] } : chosen();
+  $('hint').textContent = HINTS[mode.id];
+  $('hint').hidden = watch;
+  $('stage').classList.toggle('stage-steps', !mode.flow);
   show('stage');
-  game.load({ song: source, chart, map, tint: song.tint, settings, watch });
+  game.load({ song: source, chart, map, tint: song.tint, settings, watch, mode, option });
 }
+
+const seconds = (s) => `${s.toFixed(3)} s`;
 
 function finish(r) {
   const { song, chart } = current;
   if (r.watch) { game.quit(); show('sheet'); pickLevel(); return; }
-  const saved = !r.practice && r.score > 0;
-  const old = store.best(song.id, chart.level)?.score || 0;
-  const record = saved && store.recordResult(song.id, chart.level, r);
+  const pick = { mode: game.mode, option: game.option };
+  const { mode, option } = pick;
+  const timed = mode.id === 'classic';
+  if (!mode.flow) r.score = timed ? Math.round(r.elapsed * 1000) : r.tapped;
+  const counts = timed ? r.cleared : !r.practice && r.score > 0;
+  const [id, key] = bestKey(pick, song, chart.level);
+  const old = store.best(id, key)?.score || 0;
+  const record = counts && store.recordResult(id, key, r, timed);
+  const was = old && showBest(mode, old);
+
+  $('r-stars').hidden = !mode.flow;
   $('r-stars').innerHTML = [0, 1, 2].map((i) => STAR.replace('<svg', `<svg class="${i < r.stars ? 'won' : ''}"`)).join('');
-  $('r-head').textContent = r.crown ? 'Every tile hit' : r.cleared ? 'Song complete' : `Stopped at ${Math.floor(r.part * 100)}%`;
-  $('r-song').textContent = `${song.title} on ${LEVELS[chart.level].name}`;
-  $('r-score').textContent = r.score.toLocaleString();
+  if (mode.id === 'arcade') $('r-head').textContent = r.crown ? 'Every tile hit' : r.cleared ? 'Song complete' : `Stopped at ${Math.floor(r.part * 100)}%`;
+  else if (mode.id === 'rush') $('r-head').textContent = `Reached ${r.topSpeed.toFixed(2)} times speed`;
+  else $('r-head').textContent = !r.cleared ? 'Wrong tile' : timed ? 'All clear' : 'Time’s up';
+  $('r-song').textContent = mode.flow ? `${song.title}, ${mode.name} on ${LEVELS[chart.level].name}` : `${mode.name}, ${option.says}`;
+  $('r-score').textContent = timed && !r.cleared ? `${r.tapped}/${option.tiles}` : timed ? r.elapsed.toFixed(3) : r.score.toLocaleString();
+  $('r-unit').textContent = mode.flow ? '' : timed && r.cleared ? 'seconds' : 'tiles';
   $('r-record').textContent = r.practice ? 'No fail is on, so this score is not saved'
-    : record && old ? `New best, up from ${old.toLocaleString()}` : record ? 'First score on this level' : old ? `Your best is ${old.toLocaleString()}` : '';
-  const rows = { Perfect: r.counts.perfect, Great: r.counts.great, Good: r.counts.good, 'Off beat': r.counts.off, Missed: r.counts.missed, 'In a row': r.bestCombo };
+    : timed && !r.cleared ? `Clear all ${option.tiles} to set a time`
+      : record && old ? `New best, ${timed ? 'down' : 'up'} from ${was}` : record ? (mode.id === 'arcade' ? 'First score on this level' : 'Your first result here') : old ? `Your best is ${was}` : '';
+  const rows = mode.flow
+    ? { Perfect: r.counts.perfect, Great: r.counts.great, Good: r.counts.good, 'Off beat': r.counts.off, Missed: r.counts.missed, 'In a row': r.bestCombo }
+    : { Tiles: r.tapped, 'A second': (r.tapped / Math.max(0.1, r.elapsed)).toFixed(2), Time: seconds(r.elapsed) };
   $('r-counts').innerHTML = Object.entries(rows).map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
   $('revive').hidden = !r.canRevive;
   show('result');
@@ -269,9 +338,9 @@ function finish(r) {
 // ------------------------------------------------------------- settings
 
 const LIFE_NOTES = {
-  three: 'Win a life back for every 50 tiles in a row.',
-  one: 'A single wrong tile, or one that gets past you, ends the song.',
-  none: 'The song always plays to the end. Scores are not saved.',
+  three: 'For Arcade and Rush. Win a life back for every 50 tiles in a row.',
+  one: 'A single wrong tile, or one that gets past you, ends the run.',
+  none: 'You can never lose in Arcade or Rush. Scores are not saved.',
 };
 function fillSettings() {
   const s = store.settings();
@@ -284,6 +353,8 @@ function fillSettings() {
 $('steps').innerHTML = LEVELS.map((_, i) => `<i style="height:${26 + i * 10.5}%"></i>`).join('');
 $('file').onchange = (e) => { addFiles(e.target.files); e.target.value = ''; };
 $('level').oninput = pickLevel;
+$('modes').onchange = (e) => { store.saveSettings({ mode: e.target.value }); pickMode(); document.querySelector('[name=mode]:checked').focus({ preventScroll: true }); };
+$('options').onchange = (e) => { store.saveSettings({ [chosen().mode.id]: e.target.value }); pickLevel(); };
 $('play').onclick = () => startGame();
 $('watch').onclick = () => startGame(true);
 $('sheet-back').onclick = goHome;

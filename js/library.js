@@ -22,7 +22,7 @@ export const SHELVES = [
   },
   {
     name: 'Bands and beats',
-    hint: 'Scanned the same way as your own songs',
+    hint: 'They sound while you keep tapping',
     songs: [
       track('city-sunshine', 'City Sunshine', 'Kevin MacLeod', '#ffc145'),
       track('chronos', 'Chronos', 'Alexander Nakarada', '#5aa9e6'),

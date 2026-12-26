@@ -1,12 +1,13 @@
 // The board: scrolling, drawing, touch judging and scoring.
-import { LEVELS, LANES } from './chart.js';
+import { LEVELS } from './chart.js';
+import { RUSH, lapOf, stepsOf } from './modes.js';
 
 const WAIT = 0; const DONE = 1; const MISSED = 2;
-const ABOVE = 4; // rows between the top of the board and the line
 const POINTS = { perfect: 100, great: 80, good: 65, off: 50 };
 const LIVES = { three: 3, one: 1, none: Infinity };
 const GRACE = 0.7; // seconds after losing a life before another can go
 const HEAL = 50; // combo that wins a life back
+const SLIDE = 0.028; // how quickly the board catches up with a tap, in seconds
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
@@ -19,7 +20,7 @@ function mix(hex, amount) {
 
 export class Game {
   /**
-   * hooks: onHud(state), onPause(), onEnd(result), onCount(n)
+   * hooks: onHud(state), onProgress(part), onPause(), onEnd(result), onCount(n), hudHeight()
    */
   constructor(canvas, audio, hooks) {
     this.canvas = canvas;
@@ -33,33 +34,89 @@ export class Game {
     new ResizeObserver(() => this.resize()).observe(canvas);
   }
 
-  load({ song, chart, map, tint, settings, watch }) {
-    Object.assign(this, { song, chart, map, tint, settings, watch });
-    this.level = LEVELS[chart.level];
-    this.rows = chart.rows;
-    this.unit = chart.unit;
-    this.tiles = chart.tiles.map((t) => ({ ...t, state: WAIT, lit: 0 }));
-    this.first = this.tiles[0].t;
-    this.last = this.tiles[this.tiles.length - 1].t;
-    this.endAt = Math.min(map.duration, this.last + 2.2);
-    // Leave a moment to get ready, a whole number of rows below the first tile.
-    this.startRow = this.tiles[0].row - Math.max(2, Math.ceil(0.9 / this.unit));
-    this.time = this.lead = this.timeOf(this.startRow);
-    this.cursor = 0;
-    this.head = 0;
+  /**
+   * song.follow says how a recording behaves: 'aloud' plays on whatever the
+   * player does, 'tapped' sounds only while they keep tapping.
+   */
+  load({ song, chart, map, tint, settings, watch, mode, option }) {
+    Object.assign(this, { song, chart, map, tint, settings, watch, mode, option });
+    this.flow = !!mode.flow;
+    this.lanes = option?.lanes || 4;
+    this.above = this.lanes === 6 ? 5 : 4; // rows over the one to tap
     this.score = 0; this.combo = 0; this.bestCombo = 0; this.stars = 0; this.part = 0;
     this.counts = { perfect: 0, great: 0, good: 0, off: 0, missed: 0 };
-    this.lives = watch ? Infinity : LIVES[settings.lives];
-    this.graceUntil = -9;
     this.wrong = []; this.shade = 0; this.word = '';
     this.revived = false; this.slipped = false; this.fading = false;
-    this.startLane = this.tiles[0].lane;
     this.lastTap = { lane: -1, at: -9 };
+    this.head = 0; this.cursor = 0;
+    this.speed = 1; this.topSpeed = 1; this.elapsed = 0; this.shown = '';
+    if (this.flow) this.loadFlow(); else this.loadSteps();
+    this.startLane = this.tiles[0].lane;
     this.resize();
     this.state = 'ready';
     this.hud();
     cancelAnimationFrame(this.raf);
     this.raf = requestAnimationFrame(this.frame);
+  }
+
+  loadFlow() {
+    const { chart, map } = this;
+    this.level = LEVELS[chart.level];
+    this.unit = chart.unit;
+    this.rows = chart.rows;
+    let { tiles } = chart;
+    this.lap = null;
+    if (this.mode.id === 'rush') {
+      this.lap = lapOf(chart, map.duration);
+      const { start, count, at } = this.lap;
+      tiles = tiles.filter((t) => t.row < start + count);
+      this.rows = Array.from({ length: start + count }, (_, i) => at(i));
+      this.lap.tiles = tiles;
+      this.lap.done = 1;
+    }
+    this.tiles = tiles.map((t) => ({ ...t, state: WAIT, lit: 0 }));
+    if (this.lap) this.addLap();
+    this.first = this.tiles[0].t;
+    this.last = this.tiles[this.tiles.length - 1].t;
+    this.endAt = this.lap ? Infinity : Math.min(map.duration, this.last + 2.2);
+    // Leave a moment to get ready, a whole number of rows below the first tile.
+    this.startRow = this.tiles[0].row - Math.max(2, Math.ceil(0.9 / this.unit));
+    this.time = this.lead = this.timeOf(this.startRow);
+    this.lives = this.watch ? Infinity : LIVES[this.settings.lives];
+    this.graceUntil = -9;
+  }
+
+  /** Rush: lay the whole loop again after itself. */
+  addLap() {
+    const { start, count, length, tiles, done, at } = this.lap;
+    for (let i = 0; i < count; i++) this.rows.push(at(start + i) + length * done);
+    const by = length * done;
+    for (const t of tiles) this.tiles.push({ ...t, row: t.row + count * done, t: t.t + by, from: t.from + by, to: t.to + by, state: WAIT, lit: 0 });
+    this.lap.done++;
+  }
+
+  loadSteps() {
+    this.steps = stepsOf(this.map);
+    this.tiles = [];
+    this.view = 0; // row on show, sliding after the row to tap
+    this.next = 0; // lowest tile not yet tapped
+    this.tapped = 0;
+    this.leg = 1;
+    this.lives = 1;
+    this.musicAt = Math.max(0, this.chart.tiles[0].from - 0.02);
+    this.fill();
+  }
+
+  /** Keep rows ready above the screen: one tile in each, no lane three times running. */
+  fill() {
+    const { tiles } = this;
+    const end = this.option.tiles || Infinity;
+    while (tiles.length < Math.min(end, this.next + 14)) {
+      const n = tiles.length;
+      let lane = Math.floor(Math.random() * this.lanes);
+      if (n > 1 && tiles[n - 1].lane === lane && tiles[n - 2].lane === lane) lane = (lane + 1 + Math.floor(Math.random() * (this.lanes - 1))) % this.lanes;
+      tiles.push({ row: n, lane, notes: this.steps.length ? this.steps[n % this.steps.length].notes : [], state: WAIT, lit: 0 });
+    }
   }
 
   // ------------------------------------------------------------- geometry
@@ -72,12 +129,23 @@ export class Game {
     this.h = r.height;
     this.canvas.width = Math.round(r.width * this.dpr);
     this.canvas.height = Math.round(r.height * this.dpr);
-    this.lane = this.w / LANES;
+    this.box = r;
+    this.lane = this.w / (this.lanes || 4);
+    this.above ??= 4;
     // Every tile on every song and level is exactly one cell of this grid.
-    this.cell = this.h / (ABOVE + 1.3);
+    this.cell = this.h / (this.above + 1.3);
     // The score block ends here (its height follows the iPhone's notch).
-    this.veil = this.hooks.hudHeight() + 22;
-    this.line = this.cell * ABOVE;
+    this.veil = this.hooks.hudHeight() + 26;
+    this.line = this.cell * this.above;
+    this.black = this.sprite((g, w, h) => {
+      const face = g.createLinearGradient(0, 0, 0, h);
+      face.addColorStop(0, '#38383d');
+      face.addColorStop(0.14, '#151517');
+      face.addColorStop(1, '#000');
+      return face;
+    });
+    this.red = this.sprite(() => '#e3122d');
+    this.wash = null;
     if (this.state && this.state !== 'idle') this.draw();
   }
 
@@ -91,6 +159,7 @@ export class Game {
 
   /** Which row is on the line now, as a fraction. */
   rowNow() {
+    if (!this.flow) return this.view;
     const { rows, unit, time } = this;
     if (time <= rows[0]) return (time - rows[0]) / unit;
     const end = rows.length - 1;
@@ -108,14 +177,26 @@ export class Game {
 
   begin() {
     if (this.state !== 'ready') return;
-    this.audio.start(this.song, this.lead, this.watch);
+    this.startMusic(this.flow ? this.lead : this.musicAt);
+    this.startedAt = performance.now();
     this.state = 'playing';
     this.hud();
   }
 
+  startMusic(from) {
+    const { song, audio } = this;
+    const how = this.watch ? 'aloud' : song.buffer ? song.follow : 'silent';
+    if (this.lap) {
+      const { from: a, length } = this.lap;
+      audio.start(song, from, { how, rate: this.speed, climb: this.speed < RUSH.top ? RUSH.climb : 0, top: RUSH.top, loop: [a, a + length] });
+    } else audio.start(song, from, { how, loop: this.flow ? undefined : [0, this.map.duration] });
+  }
+
   pause() {
     if (this.state === 'counting') { clearTimeout(this.counter); this.hooks.onCount(0); } else if (this.state === 'playing') {
-      this.time = this.audio.position();
+      if (this.flow) this.time = this.audio.position();
+      else { this.musicAt = this.audio.position(); this.elapsed = this.clockNow(); }
+      if (this.lap) this.speed = this.audio.rate();
       this.audio.stop();
     } else return;
     this.state = 'paused';
@@ -130,10 +211,15 @@ export class Game {
     const step = () => {
       this.hooks.onCount(n);
       if (n === 0) {
-        const from = Math.max(this.lead, this.time - Math.max(0.9, this.unit * 2));
-        this.graceUntil = this.time + 1;
-        this.time = from;
-        this.audio.start(this.song, from, this.watch);
+        if (this.flow) {
+          const from = Math.max(this.lead, this.time - Math.max(0.9, this.unit * 2) * this.speed);
+          this.graceUntil = this.time + 1;
+          this.time = from;
+          this.startMusic(from);
+        } else {
+          this.startMusic(this.musicAt % this.map.duration);
+          this.startedAt = performance.now() - this.elapsed * 1000;
+        }
         this.state = 'playing';
         cancelAnimationFrame(this.raf);
         this.raf = requestAnimationFrame(this.frame);
@@ -163,15 +249,29 @@ export class Game {
     this.state = 'idle';
   }
 
-  frame() {
-    if (this.state === 'playing') this.step(this.audio.position());
-    this.draw();
+  frame(stamp) {
+    const gap = Math.min(0.1, (stamp - (this.stamp || stamp)) / 1000);
+    this.stamp = stamp;
+    if (this.state === 'playing') {
+      this.audio.settle();
+      if (this.flow) this.step(this.audio.position(stamp)); else this.tickSteps(stamp);
+    }
+    if (!this.flow && this.state !== 'idle') {
+      const to = Math.min(this.next, this.tiles.length - 1);
+      this.view = this.still.matches ? to : to + (this.view - to) * Math.exp(-gap / SLIDE);
+    }
+    this.draw(stamp);
     if (this.state !== 'idle' && this.state !== 'paused') this.raf = requestAnimationFrame(this.frame);
   }
 
   step(now) {
     this.time = now;
     const { tiles } = this;
+    if (this.lap) {
+      this.speed = this.audio.rate();
+      this.topSpeed = Math.max(this.topSpeed, this.speed);
+      if (tiles[tiles.length - 1].t - now < this.lap.length * 0.5) this.addLap();
+    }
     for (let i = this.head; i < tiles.length; i++) {
       const t = tiles[i];
       if (this.watch) {
@@ -185,30 +285,55 @@ export class Game {
       }
     }
     while (this.head < tiles.length && tiles[this.head].state !== WAIT && this.yOf(tiles[this.head].row) - this.cell > this.h) this.head++;
-    const part = clamp((now - this.first) / (this.last - this.first), 0, 1);
+    // Arcade fills the bar through the song; Rush fills it on the way to double speed.
+    const part = clamp(this.lap ? this.speed - 1 : (now - this.first) / (this.last - this.first), 0, 1);
     const stars = part >= 1 ? 3 : part >= 2 / 3 ? 2 : part >= 1 / 3 ? 1 : 0;
     if (stars > this.stars) { this.stars = stars; this.dirty = true; }
     this.part = part;
+    if (this.lap && this.speed.toFixed(1) !== this.shown) { this.shown = this.speed.toFixed(1); this.dirty = true; }
     if (this.dirty) this.hud();
     this.hooks.onProgress(part);
     if (now >= this.endAt && tiles[tiles.length - 1].state !== WAIT) this.finish(true);
     else if (now > this.endAt - 1.2 && !this.fading && tiles[tiles.length - 1].state !== WAIT) { this.fading = true; this.audio.fade(1.1); }
   }
 
+  /** Seconds on the player's own clock in the modes that wait for taps. */
+  clockNow(at = performance.now()) { return Math.max(0, (at - this.startedAt) / 1000); }
+
+  /** Seconds allowed so far, for the modes that count down. */
+  allowed() { return this.mode.id === 'relay' ? this.leg * this.option.seconds : this.option.seconds; }
+
+  tickSteps(stamp) {
+    const t = this.clockNow(stamp);
+    this.elapsed = t;
+    const { tiles, seconds, leg } = this.option;
+    if (seconds && t >= this.allowed()) {
+      this.elapsed = this.allowed();
+      this.word = 'Time’s up';
+      this.audio.fade(0.4);
+      this.finish(true);
+      return;
+    }
+    this.hooks.onProgress(tiles ? this.tapped / tiles : leg ? (this.tapped % leg) / leg : 1 - t / seconds);
+    const big = this.big();
+    if (this.dirty || big !== this.shown) { this.shown = big; this.hud(); }
+  }
+
   finish(cleared) {
     this.state = 'over';
     this.fading = false;
+    this.hud();
     const c = this.counts;
-    const total = this.tiles.length;
     const result = {
-      cleared, score: this.score, stars: cleared ? 3 : this.stars, counts: c, total,
+      cleared, elapsed: this.elapsed, tapped: this.tapped, topSpeed: this.topSpeed, score: this.score, stars: cleared ? 3 : this.stars, counts: c,
       bestCombo: this.bestCombo, part: cleared ? 1 : this.part || 0,
       crown: cleared && c.missed === 0 && !this.slipped && !this.revived,
-      canRevive: !cleared && !this.revived && this.settings.lives === 'three', watch: this.watch,
-      practice: this.settings.lives === 'none',
+      canRevive: this.flow && !cleared && !this.revived && this.settings.lives === 'three', watch: this.watch,
+      practice: this.flow && this.settings.lives === 'none',
     };
-    if (cleared) this.audio.stop();
-    setTimeout(() => { if (this.state === 'over') this.hooks.onEnd(result); }, cleared ? 250 : 1000);
+    if (cleared && this.flow) this.audio.stop();
+    else if (cleared) this.audio.fade(0.6);
+    setTimeout(() => { if (this.state === 'over') this.hooks.onEnd(result); }, cleared ? (this.flow ? 250 : 650) : 1000);
   }
 
   // -------------------------------------------------------------- judging
@@ -216,8 +341,9 @@ export class Game {
   bind() {
     const c = this.canvas;
     const down = (x, y, stamp) => {
-      const r = c.getBoundingClientRect();
-      this.press(x - r.left, y - r.top, stamp);
+      // The board's place is measured once: asking again here would make the
+      // browser lay the page out in the middle of a tap.
+      this.press(x - this.box.left, y - this.box.top, stamp);
     };
     // Touch events rather than pointer events: iOS delivers them soonest.
     c.addEventListener('touchstart', (e) => {
@@ -226,17 +352,19 @@ export class Game {
     }, { passive: false });
     for (const kind of ['touchend', 'touchcancel', 'touchmove']) c.addEventListener(kind, (e) => e.preventDefault(), { passive: false });
     c.addEventListener('mousedown', (e) => down(e.clientX, e.clientY, e.timeStamp));
-    const keys = { d: 0, f: 1, j: 2, k: 3 };
+    const rowsOfKeys = { 4: 'dfjk', 5: 'df jk', 6: 'sdfjkl' };
     window.addEventListener('keydown', (e) => {
       if (this.state === 'idle' || e.repeat || e.metaKey || e.ctrlKey) return;
-      const lane = keys[e.key.toLowerCase()];
-      if (this.state === 'ready' && (lane !== undefined || e.key === ' ')) { e.preventDefault(); this.audio.unlock(); this.begin(); } else if (e.key === 'Escape') this.pause();
+      const at = rowsOfKeys[this.lanes].indexOf(e.key.toLowerCase());
+      const lane = at < 0 ? undefined : at;
+      if (this.flow && this.state === 'ready' && (lane !== undefined || e.key === ' ')) { e.preventDefault(); this.audio.unlock(); this.begin(); } else if (e.key === 'Escape') this.pause();
       else if (lane !== undefined) this.press((lane + 0.5) * this.lane, this.line, e.timeStamp);
     });
   }
 
   press(x, y, stamp) {
-    const lane = clamp(Math.floor(x / this.lane), 0, LANES - 1);
+    const lane = clamp(Math.floor(x / this.lane), 0, this.lanes - 1);
+    if (!this.flow) { this.pressStep(lane, y, stamp); return; }
     if (this.state === 'ready') {
       if (lane === this.startLane && Math.abs(y - this.line) < this.cell) { this.audio.unlock(); this.begin(); }
       return;
@@ -269,8 +397,53 @@ export class Game {
     this.hurt();
   }
 
+  /** Modes that wait: the lowest tile is the one to tap, wherever in its lane the finger lands. */
+  pressStep(lane, y, stamp) {
+    if (this.state === 'ready') {
+      if (lane !== this.tiles[0].lane) return;
+      this.audio.unlock();
+      this.begin();
+    }
+    if (this.state !== 'playing') return;
+    const clock = performance.now();
+    const at = stamp > 0 && stamp <= clock && clock - stamp < 80 ? stamp : clock;
+    if (this.option.seconds && this.clockNow(at) >= this.allowed()) return;
+    let t = this.tiles[this.next];
+    if (!t) return;
+    if (t.lane !== lane) {
+      // Two thumbs can land in the wrong order, so the row above also counts if touched directly.
+      const above = this.tiles[this.next + 1];
+      const direct = above && above.state === WAIT && above.lane === lane && Math.abs(y - this.yOf(above.row)) <= this.cell * 0.6;
+      if (!direct) {
+        if (lane === this.lastTap.lane && clock - this.lastTap.at < 90) return; // the same finger bouncing
+        this.wrong.push({ lane, row: this.next, at: clock });
+        this.elapsed = this.clockNow(at);
+        this.word = 'Wrong tile';
+        this.audio.fade(0.4);
+        this.finish(false);
+        return;
+      }
+      t = above;
+    }
+    this.lastTap = { lane, at: clock };
+    t.state = DONE;
+    t.lit = clock;
+    if (this.song.buffer) this.audio.open(0.7); else this.audio.strike(this.song.score.notes, t);
+    this.tapped++;
+    while (this.tiles[this.next]?.state === DONE) this.next++;
+    this.head = Math.max(0, this.next - 3);
+    this.dirty = true;
+    const { leg, tiles } = this.option;
+    if (leg && this.tapped === leg * this.leg) this.leg++;
+    if (tiles && this.tapped === tiles) {
+      this.elapsed = this.clockNow(at);
+      this.finish(true);
+    } else this.fill();
+  }
+
   hit(t, now) {
-    const off = this.watch ? 0 : Math.abs(now - t.t);
+    // Measured in real time, so Rush is no stricter at speed.
+    const off = this.watch ? 0 : Math.abs(now - t.t) / this.speed;
     const [p, g, ok] = this.level.hit;
     const kind = off <= p ? 'perfect' : off <= g ? 'great' : off <= ok ? 'good' : 'off';
     this.counts[kind]++;
@@ -282,8 +455,8 @@ export class Game {
     t.state = DONE;
     this.word = kind === 'off' ? (now < t.t ? 'Early' : 'Late') : { perfect: 'Perfect', great: 'Great', good: 'Good' }[kind];
     if (!this.watch) {
-      if (this.song.buffer) this.audio.cut(this.song.buffer, t.from, t.to);
-      else this.audio.strike(this.song.score.notes, t);
+      if (this.song.buffer) this.audio.open(Math.max(0.35, (t.to - now) / this.speed + 0.3));
+      else this.audio.strike(this.song.score.notes, t, this.speed);
     }
     this.dirty = true;
   }
@@ -309,40 +482,93 @@ export class Game {
 
   multiplier() { return 1 + Math.min(3, Math.floor(this.combo / 25)); }
 
+  /** The large figure at the top: points, or the clock. */
+  big() {
+    if (this.flow) return this.score.toLocaleString();
+    const { seconds } = this.option;
+    return seconds ? Math.max(0, this.allowed() - this.elapsed).toFixed(1) : this.elapsed.toFixed(1);
+  }
+
+  notes() {
+    if (this.flow) {
+      const times = this.multiplier() > 1 ? `, ×${this.multiplier()}` : '';
+      if (this.lap) return [this.word, `Speed ${this.speed.toFixed(1)}${times}`];
+      return [this.word, this.combo > 4 ? `${this.combo} in a row${times}` : ''];
+    }
+    const { tiles, leg } = this.option;
+    if (tiles) return [`${this.tapped} of ${tiles}`, ''];
+    if (leg) return [`${this.tapped % leg} of ${leg}`, `${this.tapped} in all`];
+    return [`${this.tapped} ${this.tapped === 1 ? 'tile' : 'tiles'}`, ''];
+  }
+
   hud() {
     this.dirty = false;
     this.hooks.onHud({
-      score: this.score, combo: this.combo, word: this.word, lives: this.lives, maxLives: this.watch ? Infinity : LIVES[this.settings.lives],
-      stars: this.stars, multiplier: this.multiplier(), state: this.state,
+      big: this.big(), notes: this.notes(), lives: this.lives, maxLives: this.watch || !this.flow ? 0 : LIVES[this.settings.lives],
+      stars: this.stars, state: this.state,
     });
   }
 
   // -------------------------------------------------------------- drawing
 
-  draw() {
+  /** Draw one tile once, then stamp it: far cheaper than shaping it every frame. */
+  sprite(fill) {
+    const c = document.createElement('canvas');
+    c.width = Math.round((this.lane - 3) * this.dpr);
+    c.height = Math.round((this.cell - 3) * this.dpr);
+    const g = c.getContext('2d');
+    g.fillStyle = fill(g, c.width, c.height);
+    g.beginPath();
+    if (g.roundRect) g.roundRect(0, 0, c.width, c.height, 6 * this.dpr); else g.rect(0, 0, c.width, c.height);
+    g.fill();
+    if (typeof g.fillStyle !== 'string') {
+      g.fillStyle = 'rgba(255,255,255,.2)';
+      g.fillRect(6.5 * this.dpr, 3.5 * this.dpr, c.width - 13 * this.dpr, 1.5 * this.dpr);
+    }
+    return c;
+  }
+
+  tileAt(image, lane, y) { this.g.drawImage(image, lane * this.lane + 1.5, y + 1.5, this.lane - 3, this.cell - 3); }
+
+  /** Background colours only change as stars are won. */
+  washes(s) {
+    if (this.wash?.s === s && this.wash.tint === this.tint) return this.wash;
+    const { g, h, veil } = this;
+    const upper = mix(this.tint, Math.min(0.85, s * 0.36));
+    const sky = g.createLinearGradient(0, 0, 0, h);
+    sky.addColorStop(0, upper);
+    sky.addColorStop(1, mix(this.tint, Math.min(0.4, s * 0.13)));
+    const top = g.createLinearGradient(0, 0, 0, veil);
+    const rgb = upper.slice(4, -1);
+    top.addColorStop(0, `rgba(${rgb},.97)`);
+    top.addColorStop(0.8, `rgba(${rgb},.95)`);
+    top.addColorStop(1, `rgba(${rgb},0)`);
+    this.wash = { s, tint: this.tint, sky, top };
+    return this.wash;
+  }
+
+  draw(clock = performance.now()) {
     const { g, w, h, lane, line, cell } = this;
-    if (!w) return;
-    const clock = performance.now();
+    if (!w || !this.tiles) return;
     g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
 
     // White keys that warm up with colour at each star.
     this.shade += (this.stars - this.shade) * (this.still.matches ? 1 : 0.04);
+    if (Math.abs(this.stars - this.shade) < 0.01) this.shade = this.stars;
     const s = this.shade;
-    const sky = g.createLinearGradient(0, 0, 0, h);
-    sky.addColorStop(0, mix(this.tint, Math.min(0.85, s * 0.36)));
-    sky.addColorStop(1, mix(this.tint, Math.min(0.4, s * 0.13)));
-    g.fillStyle = sky;
+    const wash = this.washes(s);
+    g.fillStyle = wash.sky;
     g.fillRect(0, 0, w, h);
 
     // The felt sits under the tiles, across the middle of the row being played.
     g.fillStyle = 'rgba(142,18,48,.09)';
     g.fillRect(0, line - cell / 2, w, cell);
-    g.fillStyle = '#8e1230';
-    g.fillRect(0, line - 2, w, 4);
+    // The line is for keeping time, so it is only there when the board flows.
+    if (this.flow) { g.fillStyle = '#8e1230'; g.fillRect(0, line - 2, w, 4); }
 
     const now = this.rowNow();
     g.fillStyle = `rgba(0,0,0,${0.17 + s * 0.03})`;
-    for (let i = 1; i < LANES; i++) g.fillRect(Math.round(i * lane) - 0.5, 0, 1, h);
+    for (let i = 1; i < this.lanes; i++) g.fillRect(Math.round(i * lane) - 0.5, 0, 1, h);
     for (let row = Math.floor(now - 2); ; row++) {
       const y = line - (row + 0.5 - now) * cell;
       if (y < 0) break;
@@ -353,33 +579,27 @@ export class Game {
     this.wrong = this.wrong.filter((f) => clock - f.at < 700);
     for (const f of this.wrong) {
       g.globalAlpha = 1 - ((clock - f.at) / 700) ** 2;
-      this.paint(f.lane, place(f.row), '#e3122d');
+      this.tileAt(this.red, f.lane, place(f.row));
       g.globalAlpha = 1;
     }
-    for (let i = this.head; i < (this.tiles?.length || 0); i++) {
+    for (let i = this.head; i < this.tiles.length; i++) {
       const t = this.tiles[i];
       const y = place(t.row);
       if (y + cell < 0) break;
       if (y > h) continue;
-      if (t.state === WAIT) this.drawTile(t.lane, y);
-      else if (t.state === MISSED) this.paint(t.lane, y, '#e3122d');
+      if (t.state === MISSED) this.tileAt(this.red, t.lane, y);
       else {
-        // A played tile just drains to a pale trace.
-        const k = clamp((clock - t.lit) / 160, 0, 1);
-        g.globalAlpha = 0.85 - k * 0.67;
-        this.paint(t.lane, y, k < 0.5 ? '#55555c' : '#8b8890');
+        // A played tile melts evenly into a pale trace of itself.
+        const k = t.state === WAIT ? 0 : clamp((clock - t.lit) / 200, 0, 1);
+        if (k) g.globalAlpha = 0.14 + 0.86 * (1 - k) ** 2;
+        this.tileAt(this.black, t.lane, y);
         g.globalAlpha = 1;
       }
     }
-    if (this.state === 'ready') this.drawStart(clock, place(this.startRow));
+    if (this.state === 'ready') this.drawStart(clock, place(this.flow ? this.startRow : 0));
 
     // Clear sky behind the score.
-    const top = g.createLinearGradient(0, 0, 0, this.veil);
-    const [r, gr, b] = mix(this.tint, Math.min(0.85, s * 0.36)).match(/\d+/g);
-    top.addColorStop(0, `rgba(${r},${gr},${b},.96)`);
-    top.addColorStop(0.68, `rgba(${r},${gr},${b},.9)`);
-    top.addColorStop(1, `rgba(${r},${gr},${b},0)`);
-    g.fillStyle = top;
+    g.fillStyle = wash.top;
     g.fillRect(0, 0, w, this.veil);
   }
 
@@ -390,17 +610,6 @@ export class Game {
     if (g.roundRect) g.roundRect(lane * this.lane + 1.5, y + 1.5, this.lane - 3, this.cell - 3, 6);
     else g.rect(lane * this.lane + 1.5, y + 1.5, this.lane - 3, this.cell - 3);
     g.fill();
-  }
-
-  drawTile(lane, y) {
-    const { g, cell } = this;
-    const face = g.createLinearGradient(0, y, 0, y + cell);
-    face.addColorStop(0, '#38383d');
-    face.addColorStop(0.14, '#151517');
-    face.addColorStop(1, '#000');
-    this.paint(lane, y, face);
-    g.fillStyle = 'rgba(255,255,255,.2)';
-    g.fillRect(lane * this.lane + 8, y + 5, this.lane - 16, 1.5);
   }
 
   drawStart(clock, y) {
