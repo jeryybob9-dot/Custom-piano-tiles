@@ -1,4 +1,4 @@
-// Screens: song list, song sheet (scan and difficulty), board, results, settings.
+// Screens: menu, mode setup, songs, tile colours, board and results.
 import { Audio } from './audio.js';
 import { buildChart, mapFromScore, LEVELS } from './chart.js';
 import { Game } from './game.js';
@@ -9,75 +9,131 @@ import * as store from './store.js';
 
 const $ = (id) => document.getElementById(id);
 const audio = new Audio();
-const STAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1.6l3.1 7 7.6.8-5.7 5.1 1.6 7.5L12 18.2 5.4 22 7 14.5 1.3 9.4l7.6-.8z"/></svg>';
 const MAX_MB = 60;
 const MAX_MINUTES = 15;
+const TICK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12.5l5.5 5.5L20 6.5"/></svg>';
+const BIN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13"/></svg>';
+const COLORS = [
+  ['Black', '#1b1b1b'], ['Red', '#e02b2b'], ['Orange', '#f07008'], ['Pink', '#ee4a96'], ['Magenta', '#b51f86'],
+  ['Purple', '#6a35d9'], ['Navy', '#22369c'], ['Teal', '#0b8a8a'], ['Green', '#1f9c4a'], ['Brown', '#80502c'],
+];
 
 let mine = []; // songs the player added
-let current = null; // { song, map, source, chart }
+let song = null; // the one picked in the song list
+let ready = null; // { id, map, source } once it has been opened
 let ticket = 0; // cancels stale loads when the player moves on
+let mode = modeOf(store.settings().mode);
+let chart = null;
+
+const allSongs = () => [...mine, ...SHELVES.flatMap((s) => s.songs)];
+const isReady = () => ready && ready.id === song.id;
 
 // -------------------------------------------------------------- screens
 
+let here = 'home';
+let from = 'home'; // where the song list goes back to
 function show(name) {
-  for (const s of ['home', 'sheet', 'stage', 'result']) $(s).hidden = s !== name;
-  document.documentElement.style.overflow = name === 'stage' ? 'hidden' : '';
-  if (name !== 'home') window.scrollTo(0, 0);
+  if (name === 'songs' && here !== 'songs') from = here === 'result' ? 'setup' : here;
+  if (here === 'stage' && name !== 'stage' && name !== 'result') game.quit();
+  here = name;
+  for (const s of ['home', 'setup', 'songs', 'more', 'stage', 'result']) $(s).hidden = s !== name;
+  window.scrollTo(0, 0);
+  if (name === 'setup') { drawSetup(); prepare().catch(() => {}); }
+  if (name === 'songs') drawShelves();
+  if (name === 'more') drawColors();
+  drawSong();
 }
 
-let homeScroll = 0;
-function goHome() {
-  ticket++;
-  audio.stop();
-  game.quit();
-  current = null;
+// ----------------------------------------------------------------- song
+
+/** The coloured strip that says what is playing, on the menu and in each mode. */
+function drawSong(part, text) {
+  for (const el of document.querySelectorAll('.song')) {
+    el.style.setProperty('--tint', song.tint);
+    el.style.setProperty('--part', part ?? 0);
+    el.querySelector('b').textContent = song.title;
+    el.querySelector('span').textContent = text || song.by || 'Your song';
+    el.setAttribute('aria-label', `Song: ${song.title}. Change song`);
+  }
+  const row = document.querySelector(`#shelves li[data-id="${CSS.escape(song.id)}"]`);
+  if (row) {
+    row.style.setProperty('--part', part ?? 0);
+    row.querySelector('span').textContent = text || song.by || 'Your song';
+  }
+}
+
+const STAGES = {
+  open: ['Opening', 0, 0.12], listen: ['Listening for notes', 0.12, 0.8], onsets: ['Listening for notes', 0.8, 0.9],
+  beats: ['Finding the beat', 0.9, 0.98], done: ['Laying the tiles', 1, 1],
+};
+function stage(name, p = 0) {
+  const [text, a, b] = STAGES[name];
+  drawSong(a + (b - a) * p, text);
+}
+
+async function load(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error('This song could not be downloaded. Check your connection, then try again.');
+  return res;
+}
+
+/** Open and scan the picked song, once. Resolves when it can be played. */
+let opening = null;
+function prepare() {
+  if (isReady()) return Promise.resolve();
+  if (opening?.id === song.id) return opening.job;
+  const mineNow = ++ticket;
+  const picked = song;
+  const live = () => mineNow === ticket;
+  audio.unlock();
+  $('notice').textContent = '';
+  stage('open');
+  const job = (async () => {
+    let map;
+    let source;
+    audio.loadPiano().catch(() => {}); // a mistake is played on the piano in every song
+    if (picked.kind === 'score') {
+      const [score] = await Promise.all([load(picked.url).then((r) => r.json()), audio.loadPiano()]);
+      map = mapFromScore(score);
+      source = { score };
+    } else {
+      const data = picked.kind === 'mine' ? await store.songData(picked.id) : await (await load(picked.url)).arrayBuffer();
+      if (!data) throw new Error('This song is no longer saved on this device. Add the file again.');
+      let buffer;
+      try { buffer = await audio.decode(data.slice(0)); } catch { throw new Error('This file could not be opened as music. If it came from a streaming service it may be copy-protected. Try a plain MP3.'); }
+      if (!live()) return;
+      if (buffer.duration > MAX_MINUTES * 60) throw new Error(`This song is ${Math.round(buffer.duration / 60)} minutes long. Songs can be up to ${MAX_MINUTES} minutes.`);
+      stage('listen');
+      map = await mapFor(picked.id, buffer, (name, p) => live() && stage(name, p));
+      if (map.empty) throw new Error('No beats or notes were found. The recording may be silent or very quiet.');
+      // The player's own songs play straight through. Built-in ones answer to taps.
+      source = { buffer, follow: picked.kind === 'mine' ? 'aloud' : 'tapped' };
+    }
+    if (!live()) return;
+    ready = { id: picked.id, map, source };
+    drawSong();
+    if (here === 'setup') drawSetup();
+  })().catch((e) => {
+    if (!live()) return;
+    opening = null;
+    const text = e instanceof TypeError ? 'Check your connection, then pick the song again.' : e.message;
+    if (here !== 'songs') show('songs');
+    drawSong(0, 'Did not open');
+    $('notice').textContent = text;
+    throw e;
+  });
+  opening = { id: picked.id, job };
+  return job;
+}
+
+async function pickSong(next) {
+  song = next;
+  store.saveSettings({ song: song.id });
   drawShelves();
-  show('home');
-  window.scrollTo(0, homeScroll);
-}
-
-// ----------------------------------------------------------------- home
-
-const SHARPS = new Set([0, 1, 3, 4, 5]); // black keys after C, D, F, G and A
-
-function drawShelves() {
-  const shelves = mine.length ? [{ name: 'Your songs', hint: '', songs: mine }, ...SHELVES] : SHELVES;
-  $('shelves').replaceChildren(...shelves.map((shelf) => {
-    const box = document.createElement('section');
-    box.className = 'shelf';
-    const head = document.createElement('div');
-    const h = document.createElement('h2');
-    h.textContent = shelf.name;
-    const p = document.createElement('p');
-    p.textContent = shelf.hint;
-    head.append(h, p);
-    const list = document.createElement('ul');
-    list.className = 'keys';
-    shelf.songs.forEach((song, i) => {
-      const li = document.createElement('li');
-      if (SHARPS.has(i % 7) && i < shelf.songs.length - 1) li.className = 'sharp';
-      const key = document.createElement('button');
-      key.className = 'key';
-      const title = document.createElement('b');
-      title.textContent = song.title;
-      const by = document.createElement('span');
-      by.textContent = song.by || 'Your upload';
-      key.append(title, by);
-      const top = store.topResult(song.id);
-      if (top) {
-        const em = document.createElement('em');
-        em.innerHTML = STAR.repeat(top.stars);
-        em.append(LEVELS[top.level].name + (top.crown ? ', every tile' : ''));
-        em.setAttribute('aria-label', `${top.stars} stars on ${LEVELS[top.level].name}`);
-        key.append(em);
-      }
-      key.onclick = () => { homeScroll = window.scrollY; openSong(song); };
-      li.append(key);
-      list.append(li);
-    });
-    box.append(head, list);
-    return box;
-  }));
+  drawSong();
+  try { await prepare(); } catch { return; }
+  // Move on only if this is still the song they want and they have not left the list.
+  if (here === 'songs' && song === next && isReady()) show(from);
 }
 
 async function addFiles(files) {
@@ -86,322 +142,254 @@ async function addFiles(files) {
   audio.unlock();
   const problems = [];
   let last = null;
+  if (here !== 'songs') show('songs');
   for (const file of picked) {
     if (!/^(audio|video\/mp4)/.test(file.type) && !/\.(mp3|m4a|wav|aac|flac|ogg)$/i.test(file.name)) { problems.push(`${file.name} is not a sound file.`); continue; }
     if (file.size > MAX_MB * 1048576) { problems.push(`${file.name} is over ${MAX_MB} MB. Try a shorter song or a smaller MP3.`); continue; }
     $('notice').textContent = `Adding ${file.name}`;
     const data = await file.arrayBuffer();
     const id = `mine-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
-    const song = { id, ...readTags(data, file.name), kind: 'mine', tint: tintFor(id), added: Date.now() };
-    const kept = await store.saveSong({ ...song, data }).catch(() => false);
-    if (!kept) problems.push(`There is no room to save ${song.title} on this device. You can play it until you close the app.`);
-    mine.unshift(song);
-    last = song;
+    const added = { id, ...readTags(data, file.name), kind: 'mine', tint: tintFor(id), added: Date.now() };
+    const kept = await store.saveSong({ ...added, data }).catch(() => false);
+    if (!kept) problems.push(`There is no room to save ${added.title} on this device. You can play it until you close the app.`);
+    mine.unshift(added);
+    last = added;
   }
-  $('notice').textContent = problems.join(' ');
+  $('notice').textContent = '';
   drawShelves();
-  if (last && picked.length === 1) openSong(last);
+  if (last) {
+    const go = pickSong(last);
+    if (problems.length) $('notice').textContent = problems.join(' ');
+    await go;
+  } else $('notice').textContent = problems.join(' ');
 }
 
-// ---------------------------------------------------------------- sheet
-
-const STAGES = {
-  open: ['Opening the song', 0, 0.12],
-  listen: ['Listening to the whole song', 0.12, 0.8],
-  onsets: ['Finding every note and drum hit', 0.8, 0.9],
-  beats: ['Locking on to the beat', 0.9, 0.98],
-  done: ['Laying out the tiles', 1, 1],
-};
-function stage(name, p = 0) {
-  const [text, a, b] = STAGES[name];
-  if ($('scan-stage').textContent !== text) $('scan-stage').textContent = text;
-  $('scan-bar').style.transform = `scaleX(${a + (b - a) * p})`;
-}
-
-async function openSong(song) {
-  const mineNow = ++ticket;
-  const live = () => mineNow === ticket;
-  audio.unlock();
-  current = { song };
-  $('sheet-title').textContent = song.title;
-  $('sheet-by').textContent = song.by || '';
-  $('sheet-delete').hidden = song.kind !== 'mine';
-  $('scan').hidden = false;
-  $('setup').hidden = true;
-  $('scan-note').textContent = '';
-  stage('open');
-  drawWave();
-  show('sheet');
-  try {
-    let map;
-    let source;
-    if (song.kind === 'score') {
-      const [score] = await Promise.all([load(song.url).then((r) => r.json()), audio.loadPiano()]);
-      map = mapFromScore(score);
-      source = { score };
-    } else {
-      const data = song.kind === 'mine' ? await store.songData(song.id) : await (await load(song.url)).arrayBuffer();
-      if (!data) throw new Error('This song is no longer saved on this device. Add the file again.');
-      let buffer;
-      try { buffer = await audio.decode(data.slice(0)); } catch { throw new Error('This file could not be opened as music. If it came from a streaming service it may be copy-protected; try a plain MP3.'); }
-      if (!live()) return;
-      if (buffer.duration > MAX_MINUTES * 60) throw new Error(`This is ${Math.round(buffer.duration / 60)} minutes long. Songs can be up to ${MAX_MINUTES} minutes.`);
-      stage('listen');
-      map = await mapFor(song.id, buffer, (name, p) => live() && stage(name, p));
-      if (map.empty) throw new Error('No beats or notes were found. The recording may be silent or very quiet.');
-      // The player's own songs play straight through. Built-in ones answer to taps.
-      source = { buffer, follow: song.kind === 'mine' ? 'aloud' : 'tapped' };
+function drawShelves() {
+  const shelves = mine.length ? [{ name: 'Your songs', songs: mine }, ...SHELVES] : SHELVES;
+  $('shelves').replaceChildren(...shelves.map((shelf) => {
+    const box = document.createElement('section');
+    const h = document.createElement('h3');
+    h.textContent = shelf.name;
+    const list = document.createElement('ul');
+    for (const s of shelf.songs) {
+      const li = document.createElement('li');
+      li.dataset.id = s.id;
+      li.style.setProperty('--tint', s.tint);
+      const pick = document.createElement('button');
+      pick.className = 'pick';
+      pick.innerHTML = '<i></i><div><b></b><span></span></div>';
+      pick.querySelector('b').textContent = s.title;
+      pick.querySelector('span').textContent = s.by || 'Your song';
+      if (s.id === song.id) { pick.insertAdjacentHTML('beforeend', TICK); pick.setAttribute('aria-current', 'true'); }
+      pick.onclick = () => pickSong(s);
+      li.append(pick);
+      if (s.kind === 'mine') {
+        const drop = document.createElement('button');
+        drop.className = 'drop';
+        drop.innerHTML = BIN;
+        drop.setAttribute('aria-label', `Delete ${s.title}`);
+        drop.onclick = () => askDelete(s);
+        li.append(drop);
+      }
+      list.append(li);
     }
-    if (!live()) return;
-    stage('done');
-    Object.assign(current, { map, source });
-    $('scan').hidden = true;
-    $('setup').hidden = false;
-    $('level').value = store.settings().level;
-    pickMode();
-  } catch (e) {
-    if (!live()) return;
-    $('scan-stage').textContent = 'This song did not load';
-    $('scan-bar').style.transform = 'scaleX(0)';
-    $('scan-note').textContent = e instanceof TypeError ? 'Check your connection, then open the song again.' : e.message;
-  }
+    box.append(h, list);
+    return box;
+  }));
 }
 
-async function load(url) {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error('This song could not be downloaded. Check your connection, then open it again.');
-  return res;
+let doomed = null;
+function askDelete(s) {
+  doomed = s;
+  $('confirm-text').textContent = `Delete ${s.title} and its best scores?`;
+  $('confirm').returnValue = 'no';
+  $('confirm').showModal();
 }
-
-const chosen = () => {
-  const s = store.settings();
-  const mode = modeOf(s.mode);
-  return { mode, option: optionOf(mode, s[mode.id]) };
+$('confirm').onclose = async () => {
+  if ($('confirm').returnValue !== 'yes') return;
+  await store.deleteSong(doomed.id).catch(() => {});
+  mine = mine.filter((s) => s.id !== doomed.id);
+  if (song.id === doomed.id) { ticket++; opening = null; [song] = SHELVES[0].songs; store.saveSettings({ song: song.id }); }
+  drawShelves();
+  drawSong();
 };
 
-/** Where a best score is kept: per song in the flowing modes, shared in the rest. */
-function bestKey({ mode, option }, song, level) {
-  if (mode.id === 'arcade') return [song.id, level];
-  if (mode.id === 'rush') return [song.id, `speed-${level}`];
-  return ['any', `${mode.id}-${option.id}`];
+// ---------------------------------------------------------------- setup
+
+/** Where a best is kept: per song and level in the flowing modes, shared in the rest. */
+function bestKey(m, o, level) {
+  if (m.id === 'arcade') return [song.id, `tiles-${level}`];
+  if (m.id === 'rush') return [song.id, `speed-${level}`];
+  if (m.id === 'plus') return [song.id, `${o.id}-${level}`];
+  return ['any', `${m.id}-${o.id}`];
 }
-const showBest = (mode, score) => (mode.id === 'classic' ? `${(score / 1000).toFixed(3)} s` : mode.id === 'rush' ? score.toFixed(2) : score.toLocaleString());
+const bestOf = (m, o, level) => store.best(...bestKey(m, o, level))?.score;
+const showScore = (m, score) => (m.id === 'classic' ? `${(score / 1000).toFixed(3)}″` : m.id === 'rush' ? `${score.toFixed(3)}/s` : score.toLocaleString());
 
-const radios = (name, list, on) => list.map((o) => `<label><input type="radio" name="${name}" value="${o.id}"${o.id === on ? ' checked' : ''}><span>${o.label || o.name}</span></label>`).join('');
-
-function pickMode() {
-  const { mode, option } = chosen();
-  $('modes').innerHTML = radios('mode', MODES, mode.id);
-  $('mode-note').textContent = mode.flow ? `${mode.note}.` : `${mode.note}. One wrong tile ends it.`;
-  $('options').hidden = !(mode.options?.length > 1);
-  $('options').innerHTML = mode.options ? radios('option', mode.options, option.id) : '';
-  for (const el of document.querySelectorAll('.level, .steps')) el.hidden = !mode.flow;
-  $('watch').hidden = mode.id !== 'arcade';
-  pickLevel();
+function drawSetup() {
+  const ok = isReady();
+  $('mode-name').textContent = mode.name;
+  $('mode-note').textContent = mode.note;
+  $('levels').hidden = !mode.flow;
+  $('options').hidden = mode.flow;
+  if (mode.flow) {
+    const now = optionOf(mode, store.settings()[mode.id]);
+    $('twists').hidden = !mode.options;
+    if (mode.options) {
+      $('twists').innerHTML = mode.options.map((o) => `<label><input type="radio" name="twist" value="${o.id}"${o === now ? ' checked' : ''}><span>${o.label}</span></label>`).join('');
+      $('twist-note').textContent = now.note;
+    }
+    $('play').disabled = $('watch').disabled = !ok;
+    $('watch').hidden = mode.id !== 'arcade';
+    document.querySelector('#levels .go').style.gridTemplateColumns = mode.id === 'arcade' ? '' : '1fr';
+    $('level').value = store.settings().level;
+    pickLevel();
+    return;
+  }
+  $('options').replaceChildren(...mode.options.map((o) => {
+    const b = document.createElement('button');
+    const best = bestOf(mode, o);
+    const what = document.createElement('span');
+    what.className = 'big';
+    what.textContent = o.label;
+    const note = document.createElement('small');
+    note.textContent = best !== undefined ? `Best ${showScore(mode, best)}` : o.leg ? `${o.leg} tiles in ${o.seconds}″` : 'No best yet';
+    b.append(what, note);
+    b.disabled = !ok;
+    b.onclick = () => startGame(o);
+    return b;
+  }));
 }
 
 function pickLevel() {
   const level = Number($('level').value);
   store.saveSettings({ level });
   const L = LEVELS[level];
-  const pick = chosen();
-  current.chart = buildChart(current.map, level);
   $('level-name').textContent = L.name;
   $('level-note').textContent = L.note;
   $('level').setAttribute('aria-valuetext', L.name);
   [...$('steps').children].forEach((el, i) => { el.className = i === level ? 'now' : i < level ? 'on' : ''; });
-  $('s-tiles').textContent = current.chart.tiles.length.toLocaleString();
-  $('s-rate').textContent = current.chart.rate.toFixed(1);
-  $('s-bpm').textContent = Math.round(current.map.bpm);
-  const top = store.best(...bestKey(pick, current.song, level));
-  $('s-best').textContent = top ? showBest(pick.mode, top.score) : 'None';
-  $('s-best-name').textContent = pick.mode.id === 'rush' ? 'High score' : pick.mode.flow ? 'Your best' : `Your best, ${pick.option.says}`;
-  $('facts').classList.toggle('one', !pick.mode.flow);
-  [...$('facts').children].forEach((el, i) => { el.hidden = i < 3 && !pick.mode.flow; });
-  drawWave();
+  chart = isReady() ? buildChart(ready.map, level) : null;
+  $('s-rate').textContent = chart ? chart.rate.toFixed(1) : '–';
+  $('s-bpm').textContent = chart ? Math.round(ready.map.bpm) : '–';
+  const best = bestOf(mode, optionOf(mode, store.settings()[mode.id]), level);
+  $('s-best').textContent = best === undefined ? 'None' : showScore(mode, best);
 }
 
-/** Loudness as bars, with one tick for each tile underneath. */
-function drawWave() {
-  const c = $('wave');
-  const r = c.getBoundingClientRect();
-  if (!r.width) { if (!$('sheet').hidden) requestAnimationFrame(drawWave); return; }
-  const dpr = window.devicePixelRatio || 1;
-  c.width = r.width * dpr;
-  c.height = r.height * dpr;
-  const g = c.getContext('2d');
-  g.scale(dpr, dpr);
-  const map = current?.map;
-  if (!map) return;
-  const floor = r.height;
-  const n = Math.floor(r.width / 5);
-  for (let i = 0; i < n; i++) {
-    const v = map.wave[Math.floor((i / n) * map.wave.length)];
-    const h = Math.max(3, v * (floor - 6));
-    g.fillStyle = 'rgba(255,255,255,.22)';
-    g.fillRect(i * 5, floor - h, 4, h);
-  }
-  const bins = new Array(n).fill(0);
-  for (const t of current.chart?.tiles || []) bins[Math.min(n - 1, Math.floor((t.t / map.duration) * n))]++;
-  // Full height is the busiest Demon passage, so the levels can be compared.
-  const top = (12 * map.duration) / n;
-  g.fillStyle = '#fff';
-  bins.forEach((v, i) => { const h = Math.min(1, v / top) * (floor - 6); if (h) g.fillRect(i * 5, floor - h, 4, h); });
+// --------------------------------------------------------------- colours
+
+function drawColors() {
+  const on = store.settings().colors;
+  $('colors').innerHTML = COLORS.map(([name, c], i) => `<button style="--c:${c}" data-i="${i}" aria-label="${name}" aria-pressed="${on.includes(i)}">${TICK}</button>`).join('');
+  const lanes = [2, 0, 3];
+  $('sample').innerHTML = lanes.flatMap((lane, row) => [0, 1, 2, 3].map((n) => `<i${n === lane ? ` style="background:${COLORS[on[row % on.length]][1]}"` : ''}></i>`)).join('');
 }
+$('colors').onclick = (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  const i = Number(b.dataset.i);
+  let on = store.settings().colors;
+  on = on.includes(i) ? on.filter((x) => x !== i) : [...on, i];
+  store.saveSettings({ colors: on.length ? on : [0] });
+  drawColors();
+  document.querySelector(`#colors [data-i="${i}"]`).focus({ preventScroll: true });
+};
 
 // ----------------------------------------------------------------- play
 
-/** Touch the page only where something has changed; this runs on every tap. */
-const shown = {};
-function put(id, text) { if (shown[id] !== text) { shown[id] = text; $(id).textContent = text; } }
-
 const game = new Game($('game'), audio, {
-  hudHeight: () => document.querySelector('.hud').offsetHeight,
-  onHud(s) {
-    put('score', s.big);
-    put('word', s.notes[0]);
-    put('combo', s.notes[1]);
-    const n = Number.isFinite(s.maxLives) ? s.maxLives : 0;
-    const now = `${s.lives}/${n}/${s.stars}`;
-    if (shown.now !== now) {
-      shown.now = now;
-      $('lives').innerHTML = Array.from({ length: n }, (_, i) => `<i class="${i < s.lives ? '' : 'lost'}"></i>`).join('');
-      $('lives').setAttribute('aria-label', n ? `${s.lives} of ${n} lives left` : '');
-      document.querySelectorAll('.track i').forEach((el, i) => el.classList.toggle('won', i < s.stars));
-    }
-    if (s.state !== 'ready' && !$('hint').hidden) $('hint').hidden = true;
-  },
-  onProgress(p) { $('bar').style.transform = `scaleX(${p})`; },
+  top: () => $('pause').offsetTop - 12,
   onPause() { $('paused').hidden = false; $('resume').focus({ preventScroll: true }); },
   onCount(n) { $('count').hidden = !n; $('count').textContent = n || ''; },
   onEnd: finish,
 });
 audio.onInterrupt = () => game.pause();
 
-const HINTS = {
-  arcade: 'Tap tiles any time they are on screen. The closer to the red line, the more points',
-  rush: 'Keep up as it speeds up. Your fastest 20 tiles in a row set your score',
-  classic: 'Tap the lowest tile each time. The clock starts with your first tap',
-  zen: 'Tap the lowest tile each time. The clock starts with your first tap',
-  relay: 'Reach 50 tiles before the clock runs out to win 8 more seconds',
-};
-
-function startGame(watch = false) {
+function startGame(option, watch = false) {
+  if (!isReady()) return;
   audio.unlock();
-  const { song, map, source, chart } = current;
-  const settings = store.settings();
+  const s = store.settings();
+  if (option && !mode.flow) store.saveSettings({ [mode.id]: option.id });
+  const picked = option || optionOf(mode, s[mode.id]);
+  chart = buildChart(ready.map, mode.flow ? s.level : 2);
   $('paused').hidden = true;
   $('count').hidden = true;
-  $('bar').style.transform = 'scaleX(0)';
-  const { mode, option } = watch ? { mode: MODES[0] } : chosen();
-  $('hint').textContent = HINTS[mode.id];
-  $('hint').hidden = watch;
-  $('stage').classList.toggle('stage-steps', mode.id !== 'arcade');
   show('stage');
-  game.load({ song: source, chart, map, tint: song.tint, settings, watch, mode, option, best: store.best(...bestKey({ mode, option }, song, chart.level))?.score });
+  game.load({ song: ready.source, chart, map: ready.map, watch, mode, option: picked, best: bestOf(mode, picked, chart.level) || 0, colors: s.colors.map((i) => COLORS[i][1]) });
 }
-
-const seconds = (s) => `${s.toFixed(3)} s`;
 
 function finish(r) {
-  const { song, chart } = current;
-  if (r.watch) { game.quit(); show('sheet'); pickLevel(); return; }
-  const pick = { mode: game.mode, option: game.option };
-  const { mode, option } = pick;
+  if (r.watch) { show('setup'); return; }
+  const { option } = game;
+  const { level } = chart;
   const timed = mode.id === 'classic';
-  const rush = mode.id === 'rush';
-  if (rush) r.score = r.pace;
-  if (!mode.flow) r.score = timed ? Math.round(r.elapsed * 1000) : r.tapped;
-  const counts = timed ? r.cleared : !r.practice && r.score > 0;
-  const [id, key] = bestKey(pick, song, chart.level);
-  const old = store.best(id, key)?.score || 0;
-  const record = counts && store.recordResult(id, key, r, timed);
-  const was = old && showBest(mode, old);
+  const score = timed ? Math.round(r.elapsed * 1000) : mode.id === 'rush' ? r.pace : r.tapped;
+  const counts = timed ? r.how === 'cleared' : score > 0;
+  const old = bestOf(mode, option, level);
+  const record = counts && store.recordResult(...bestKey(mode, option, level), score, timed);
 
-  $('r-stars').hidden = mode.id !== 'arcade';
-  $('r-stars').innerHTML = [0, 1, 2].map((i) => STAR.replace('<svg', `<svg class="${i < r.stars ? 'won' : ''}"`)).join('');
-  if (mode.id === 'arcade') $('r-head').textContent = r.crown ? 'Every tile hit' : r.cleared ? 'Song complete' : `Stopped at ${Math.floor(r.part * 100)}%`;
-  else if (rush) $('r-head').textContent = record && old ? 'New high score' : 'Your speed';
-  else $('r-head').textContent = !r.cleared ? 'Wrong tile' : timed ? 'All clear' : 'Time’s up';
-  $('r-song').textContent = mode.flow ? `${song.title}, ${mode.name} on ${LEVELS[chart.level].name}` : `${mode.name}, ${option.says}`;
-  $('r-score').textContent = timed && !r.cleared ? `${r.tapped}/${option.tiles}` : timed ? r.elapsed.toFixed(3) : showBest(mode, r.score);
-  $('r-unit').textContent = rush ? 'tiles a second' : mode.flow ? '' : timed && r.cleared ? 'seconds' : 'tiles';
-  $('r-record').textContent = r.practice ? 'No fail is on, so this score is not saved'
-    : timed && !r.cleared ? `Clear all ${option.tiles} to set a time`
-      : rush && !r.score ? 'Tap 20 tiles in a row to set a speed'
-      : rush && record ? (old ? `Up from ${was}` : 'Your first high score on this level')
-      : rush ? `High score ${was}, ${(old - r.score).toFixed(2)} to beat`
-      : record && old ? `New best, ${timed ? 'down' : 'up'} from ${was}` : record ? (mode.id === 'arcade' ? 'First score on this level' : 'Your first result here') : old ? `Your best is ${was}` : '';
-  const rows = rush ? { Tiles: r.tapped, Missed: r.counts.missed, 'In a row': r.bestCombo, 'Song speed': `${r.topSpeed.toFixed(2)}×` } : mode.flow
-    ? { Perfect: r.counts.perfect, Great: r.counts.great, Good: r.counts.good, 'Off beat': r.counts.off, Missed: r.counts.missed, 'In a row': r.bestCombo }
-    : { Tiles: r.tapped, 'A second': (r.tapped / Math.max(0.1, r.elapsed)).toFixed(2), Time: seconds(r.elapsed) };
-  $('r-counts').innerHTML = Object.entries(rows).map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
-  $('revive').hidden = !r.canRevive;
+  $('result').style.setProperty('--fill', record ? '#14843c' : timed && r.how === 'lost' ? '#cf2a20' : mode.color);
+  $('r-mode').textContent = timed || mode.id === 'zen' || mode.id === 'plus' ? `${mode.name} ${option.label}` : mode.name;
+  $('r-song').textContent = mode.flow ? `${song.title}, ${LEVELS[level].name}` : song.title;
+  $('r-score').textContent = timed && r.how === 'lost' ? 'Failed' : mode.id === 'rush' && !score ? '–' : showScore(mode, score);
+  $('r-best').textContent = record ? (old === undefined ? 'New best' : `New best, was ${showScore(mode, old)}`)
+    : old !== undefined ? `Best ${showScore(mode, old)}` : timed ? `${r.tapped} of ${option.tiles} tiles` : mode.id === 'rush' ? 'Reach 20 tiles to set a speed' : '';
+  const pace = r.elapsed > 0.3 ? `${(r.tapped / r.elapsed).toFixed(2)} tiles a second` : '';
+  $('r-why').textContent = [
+    r.how === 'lost' ? r.why : r.how === 'time' ? 'Time’s up' : '',
+    mode.id === 'rush' ? `${r.tapped} tiles` : mode.flow ? (r.laps > 1 ? `round ${r.laps}` : '') : pace,
+  ].filter(Boolean).join(', ');
   show('result');
-}
-
-// ------------------------------------------------------------- settings
-
-const LIFE_NOTES = {
-  three: 'For Arcade and Rush. Win a life back for every 50 tiles in a row.',
-  one: 'A single wrong tile, or one that gets past you, ends the run.',
-  none: 'You can never lose in Arcade or Rush. Scores are not saved.',
-};
-function fillSettings() {
-  const s = store.settings();
-  document.querySelector(`[name=lives][value=${s.lives}]`).checked = true;
-  $('lives-note').textContent = LIFE_NOTES[s.lives];
 }
 
 // --------------------------------------------------------------- wiring
 
-$('steps').innerHTML = LEVELS.map((_, i) => `<i style="height:${26 + i * 10.5}%"></i>`).join('');
-$('file').onchange = (e) => { addFiles(e.target.files); e.target.value = ''; };
+$('menu').replaceChildren(...[...MODES, { id: 'songs', name: 'Songs' }, { id: 'more', name: 'Colours' }].map((m) => {
+  const b = document.createElement('button');
+  b.textContent = m.name;
+  b.onclick = () => {
+    if (!m.note) { show(m.id); return; }
+    mode = m;
+    store.saveSettings({ mode: m.id });
+    show('setup');
+  };
+  return b;
+}));
+$('steps').innerHTML = LEVELS.map((_, i) => `<i style="--h:${16 + i * 12}%"></i>`).join('');
+for (const b of document.querySelectorAll('[data-go]')) b.onclick = () => show(b.dataset.go);
+for (const f of document.querySelectorAll('.file')) f.onchange = () => { const files = [...f.files]; f.value = ''; addFiles(files); };
+$('songs-back').onclick = () => show(from);
+$('shuffle').onclick = () => { const others = allSongs().filter((s) => s.id !== song.id); pickSong(others[Math.floor(Math.random() * others.length)]); };
 $('level').oninput = pickLevel;
-$('modes').onchange = (e) => { store.saveSettings({ mode: e.target.value }); pickMode(); document.querySelector('[name=mode]:checked').focus({ preventScroll: true }); };
-$('options').onchange = (e) => { store.saveSettings({ [chosen().mode.id]: e.target.value }); pickLevel(); };
+$('twists').onchange = (e) => { store.saveSettings({ [mode.id]: e.target.value }); drawSetup(); document.querySelector('[name=twist]:checked').focus({ preventScroll: true }); };
 $('play').onclick = () => startGame();
-$('watch').onclick = () => startGame(true);
-$('sheet-back').onclick = goHome;
-$('pause').onclick = () => { if (game.state === 'ready') { game.quit(); show('sheet'); pickLevel(); } else game.pause(); };
+$('watch').onclick = () => startGame(undefined, true);
+$('pause').onclick = () => { if (game.state === 'ready') show('setup'); else game.pause(); };
 $('resume').onclick = async () => { await audio.unlock(); $('paused').hidden = true; game.resume(); };
-$('restart').onclick = () => startGame(game.watch);
-$('leave').onclick = () => { game.quit(); show('sheet'); pickLevel(); };
-$('again').onclick = () => startGame();
-$('revive').onclick = async () => { await audio.unlock(); show('stage'); game.revive(); };
-$('r-level').onclick = () => { game.quit(); show('sheet'); pickLevel(); };
-$('r-home').onclick = goHome;
-$('sheet-delete').onclick = () => {
-  $('confirm-text').textContent = `Delete ${current.song.title} and its scores?`;
-  $('confirm').returnValue = 'no';
-  $('confirm').showModal();
-};
-$('confirm').onclose = async () => {
-  if ($('confirm').returnValue !== 'yes') return;
-  const { id } = current.song;
-  await store.deleteSong(id).catch(() => {});
-  mine = mine.filter((s) => s.id !== id);
-  goHome();
-};
-$('open-settings').onclick = () => { fillSettings(); $('settings').showModal(); };
-$('settings').oninput = (e) => {
-  if (e.target.name === 'lives') store.saveSettings({ lives: e.target.value });
-  fillSettings();
-};
+$('restart').onclick = () => startGame(mode.flow ? undefined : game.option, game.watch);
+$('leave').onclick = () => show('setup');
+$('leave-home').onclick = () => show('home');
+$('again').onclick = () => startGame(mode.flow ? undefined : game.option);
+$('r-change').onclick = () => show('setup');
+$('r-songs').onclick = () => show('songs');
+$('r-home').onclick = () => show('home');
 
 document.addEventListener('visibilitychange', () => { if (document.hidden) game.pause(); });
 document.addEventListener('gesturestart', (e) => e.preventDefault());
-window.addEventListener('resize', () => { if (!$('sheet').hidden) drawWave(); });
-const board = document.querySelector('.board');
-document.addEventListener('dragover', (e) => { e.preventDefault(); board.classList.add('over'); });
-document.addEventListener('dragleave', () => board.classList.remove('over'));
-document.addEventListener('drop', (e) => { e.preventDefault(); board.classList.remove('over'); if (!$('home').hidden) addFiles(e.dataTransfer.files); });
+document.addEventListener('dragover', (e) => e.preventDefault());
+document.addEventListener('drop', (e) => { e.preventDefault(); if (here !== 'stage') addFiles(e.dataTransfer.files); });
 
-drawShelves();
-store.listSongs().then((songs) => { mine = songs; if (!$('home').hidden) drawShelves(); });
-document.fonts?.load('800 30px Gabarito').catch(() => {});
+const wanted = store.settings().song;
+song = allSongs().find((s) => s.id === wanted) || SHELVES[0].songs[0];
+drawSong();
+store.listSongs().then((songs) => {
+  mine = songs;
+  const last = mine.find((s) => s.id === wanted);
+  if (last && !opening) { song = last; drawSong(); }
+});
+document.fonts?.load('900 46px Figtree').catch(() => {});
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
 // For the browser tests.
-window.tiles = { game, audio, get current() { return current; } };
+window.tiles = { game, audio, get song() { return song; }, get ready() { return isReady(); } };

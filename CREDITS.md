@@ -23,4 +23,4 @@ Alexander Nakarada also publishes music under CC BY 4.0, which asks for credit, 
 
 ## Typeface
 
-Gabarito, SIL Open Font License 1.1 (`assets/font/OFL.txt`).
+Figtree by Erik Kennedy, SIL Open Font License 1.1 (`assets/font/OFL.txt`).

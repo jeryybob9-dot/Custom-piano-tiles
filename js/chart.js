@@ -7,17 +7,16 @@
  * rate    tiles per second to aim for in an average passage
  * beat    how much a strong place in the bar outweighs a loud sound
  * jack    a lane may repeat only after this long, in seconds
- * hit     how close a tap must be for perfect, great and good bonuses, in seconds
  */
 export const LEVELS = [
-  { name: 'Easy', step: 0.29, rate: 2.0, beat: 0.9, jack: 0.42, hit: [0.075, 0.13, 0.2], note: 'Slow rows, mostly on the main beat' },
-  { name: 'Moderate', step: 0.225, rate: 2.7, beat: 0.75, jack: 0.38, hit: [0.07, 0.122, 0.185], note: 'Beats and half beats, with gaps to breathe' },
-  { name: 'Medium', step: 0.18, rate: 3.5, beat: 0.6, jack: 0.34, hit: [0.065, 0.115, 0.17], note: 'Follows the tune as well as the beat' },
-  { name: 'Hard', step: 0.135, rate: 4.5, beat: 0.45, jack: 0.29, hit: [0.06, 0.106, 0.155], note: 'Few empty rows' },
-  { name: 'Extra Hard', step: 0.115, rate: 5.6, beat: 0.36, jack: 0.25, hit: [0.055, 0.098, 0.14], note: 'Fast rows and long runs' },
-  { name: 'Ultimate', step: 0.095, rate: 6.8, beat: 0.28, jack: 0.215, hit: [0.05, 0.09, 0.13], note: 'Nearly every row has a tile' },
-  { name: 'Extreme', step: 0.083, rate: 8.0, beat: 0.22, jack: 0.185, hit: [0.046, 0.082, 0.12], note: 'Barely a gap from start to finish' },
-  { name: 'Demon', step: 0.068, rate: 14, beat: 0.18, jack: 0.155, hit: [0.042, 0.074, 0.11], note: 'Every row the song can hold, at full speed' },
+  { name: 'Easy', step: 0.29, rate: 2.0, beat: 0.9, jack: 0.42, note: 'Slow rows, mostly on the main beat' },
+  { name: 'Moderate', step: 0.225, rate: 2.7, beat: 0.75, jack: 0.38, note: 'Beats and half beats, with gaps to breathe' },
+  { name: 'Medium', step: 0.18, rate: 3.5, beat: 0.6, jack: 0.34, note: 'Follows the tune as well as the beat' },
+  { name: 'Hard', step: 0.135, rate: 4.5, beat: 0.45, jack: 0.29, note: 'Few empty rows' },
+  { name: 'Extra Hard', step: 0.115, rate: 5.6, beat: 0.36, jack: 0.25, note: 'Fast rows and long runs' },
+  { name: 'Ultimate', step: 0.095, rate: 6.8, beat: 0.28, jack: 0.215, note: 'Nearly every row has a tile' },
+  { name: 'Extreme', step: 0.083, rate: 8.0, beat: 0.22, jack: 0.185, note: 'Barely a gap from start to finish' },
+  { name: 'Demon', step: 0.068, rate: 14, beat: 0.18, jack: 0.155, note: 'Every row the song can hold, at full speed' },
 ];
 
 export const LANES = 4;
@@ -219,14 +218,14 @@ function lay(rows, map, level) {
 
 /** Hand every sound to exactly one tile: the last one at or before it. */
 function shareSound(tiles, map) {
-  tiles.forEach((t, i) => { t.to = tiles[i + 1]?.from ?? Math.min(map.duration, t.from + 3); });
+  tiles.forEach((t, i) => { t.until = tiles[i + 1]?.from ?? Math.min(map.duration, t.from + 3); });
   if (map.kind !== 'score') return;
   const { notes } = map.score;
   const moved = new Set(tiles.map((t) => t.note).filter((n) => n !== undefined));
   let k = 0;
   tiles.forEach((t, i) => {
     t.notes = t.note === undefined ? [] : [[t.note, 0]];
-    const end = i + 1 < tiles.length ? t.to - 0.004 : Infinity;
+    const end = i + 1 < tiles.length ? t.until - 0.004 : Infinity;
     for (; k < notes.length && notes[k][0] / 1000 < end; k++) {
       if (!moved.has(k)) t.notes.push([k, Math.max(0, notes[k][0] / 1000 - t.from)]);
     }

@@ -34,25 +34,25 @@ Slow or sparse piano pieces top out lower.
 
 ## Playing
 
-| Mode | How it works |
-| --- | --- |
-| Arcade | The board flows with the song, once through |
-| Rush | The song loops and speeds up without stopping, up to three times normal speed. Your score is your fastest 20 tiles in a row, in tiles a second, and the aim is to beat your high score for that song and level. Recordings rise in pitch as they speed up |
-| Classic | The board moves only when you tap. Clear 25, 50 or 100 tiles, or 50 on a 5×5 or 6×6 board, as fast as you can |
-| Zen | Like Classic, but you have 8, 15, 25 or 30 seconds to tap as many tiles as you can |
-| Relay | 8 seconds to tap 50 tiles. Each 50 adds 8 more seconds, and your score is the total |
+Tap the black tiles from the bottom up and never touch a white one. One mistake ends the run in every mode.
 
+| Mode | How it works | Score |
+| --- | --- | --- |
+| Classic | The board moves only when you tap. Clear 25, 50, 100 or 200 tiles, or 50 on a 5×5 or 6×6 board | Fastest time |
+| Arcade | The board flows with the song, and gets a tenth faster each time the song comes round | Tiles tapped |
+| Zen | Like Classic, with 8, 15, 25 or 30 seconds on the clock | Tiles tapped |
+| Rush | Like Arcade, but always speeding up, to three times normal speed. Recordings rise in pitch as they speed up | Fastest 20 tiles in a row, in tiles a second |
+| Relay | 8 seconds to tap 50 tiles. Each 50 adds 8 more seconds | Tiles tapped |
+| Arcade+ | Arcade with a twist. Bomb: let the bombs go by. Mist: tiles stay hidden until they are close. Shift: tiles with an arrow jump lanes | Tiles tapped |
+
+- Early and late taps both count, as long as the tile is on the screen. In the modes that flow, a tile is missed only when it slides off the bottom.
+- Bests are kept for each song and level in Arcade, Rush and Arcade+, and shared by all songs in Classic, Zen and Relay.
 - Songs you add play straight through. Built-in recordings also run without a break, but you only hear them while you keep tapping. On piano pieces every tap plays its own notes.
-- In Classic, Zen and Relay one wrong tile ends the run. Their best results are shared by all songs.
-
-In Arcade and Rush a tile counts whenever you tap it while it is on the screen:
-
-- In Arcade, the closer it is to the red line, the more points: 100 for perfect down to 50.
-- You lose a life by tapping an empty square, or by letting a tile slide off the bottom.
+- Tile colours can be changed, one or several at once.
 
 ## Tests
 
-`npm test` renders songs with exactly known beat times (swing, waltz, drifting tempo, quiet intro and more) and checks the scanner finds them within a few milliseconds, then checks that tiles sit on an even grid, that every note belongs to exactly one tap, that each level is harder than the last, and that Rush loops on whole bars.
+`npm test` renders songs with exactly known beat times (swing, waltz, drifting tempo, quiet intro and more) and checks the scanner finds them within a few milliseconds, then checks that tiles sit on an even grid, that every note belongs to exactly one tap, that each level is harder than the last, that songs loop on whole bars, and that Arcade+ never puts two things in one row.
 
 ## Files
 

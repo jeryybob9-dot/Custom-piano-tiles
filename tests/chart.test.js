@@ -75,7 +75,7 @@ test('taps on a recording cover the song end to end without overlap', async () =
   LEVELS.forEach((_, i) => {
     const { tiles } = buildChart(map, i);
     for (let k = 1; k < tiles.length; k++) {
-      assert.equal(tiles[k - 1].to, tiles[k].from);
+      assert.equal(tiles[k - 1].until, tiles[k].from);
       assert.ok(tiles[k].from > tiles[k - 1].from);
     }
   });

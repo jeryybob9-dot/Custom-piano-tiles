@@ -82,7 +82,7 @@ export class Audio {
     return this.pianoReady;
   }
 
-  piano(note, velocity, when = 0, length = 1.5) {
+  piano(note, velocity, when = 0, length = 1.5, out = this.keys) {
     const base = Math.min(102, Math.max(27, 27 + Math.round((note - 27) / 3) * 3));
     const s = this.samples.get(base);
     if (!s) return;
@@ -98,7 +98,7 @@ export class Audio {
     g.gain.setValueAtTime(loud, at);
     g.gain.setValueAtTime(loud, end);
     g.gain.setTargetAtTime(0, end, 0.16);
-    src.connect(g).connect(this.keys);
+    src.connect(g).connect(out);
     src.start(at, s.head);
     src.stop(end + 1);
     const voice = { src, g, at };
@@ -226,6 +226,28 @@ export class Audio {
     const peak = (p.top - p.rate) / p.climb;
     const rising = Math.min(t, peak);
     return p.from + p.rate * rising + (p.climb * rising * rising) / 2 + (t - rising) * p.top;
+  }
+
+  /** Change speed on the spot, without a gap in the sound. */
+  setRate(rate) {
+    const p = this.play;
+    if (!p) return;
+    const t = this.ctx.currentTime;
+    p.from += Math.max(0, t - p.at) * p.rate;
+    p.at = Math.max(t, p.at);
+    Object.assign(p, { rate, top: rate, climb: 0 });
+    p.src?.playbackRate.setValueAtTime(rate, t);
+  }
+
+  /** The off-key clang of a mistake: a low cluster, if the piano has loaded. */
+  sour() {
+    if (!this.ctx) return;
+    // It has its own way out, since the song is being faded away.
+    const out = this.ctx.createGain();
+    out.gain.value = 0.7;
+    out.connect(this.ctx.destination);
+    for (const n of [40, 41, 46]) this.piano(n, 78, 0, 0.5, out);
+    setTimeout(() => out.disconnect(), 2500);
   }
 
   /** Speed the song is running at. */

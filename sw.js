@@ -1,10 +1,10 @@
 // Offline support: the app and piano are stored on first visit, each built-in
 // song the first time it is opened.
-const VERSION = 'v4';
+const VERSION = 'v5';
 const SHELL = `shell-${VERSION}`;
 const SONGS = 'songs-v2';
 const FILES = [
-  './', 'css/app.css', 'manifest.webmanifest', 'assets/font/gabarito.woff2', 'assets/icon-192.png',
+  './', 'css/app.css', 'manifest.webmanifest', 'assets/font/figtree.woff2', 'assets/icon-192.png',
   ...['main', 'audio', 'chart', 'game', 'library', 'modes', 'scan', 'scanner', 'store'].map((f) => `js/${f}.js`),
   ...Array.from({ length: 26 }, (_, i) => `assets/piano/${27 + i * 3}.mp3`),
 ];

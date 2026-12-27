@@ -6,7 +6,6 @@ const track = (id, title, by, tint) => ({ id, title, by, tint, kind: 'track', ur
 export const SHELVES = [
   {
     name: 'Piano',
-    hint: 'Every tap plays the note',
     songs: [
       score('fur-elise', 'Für Elise', 'Beethoven', '#5aa9e6'),
       score('turkish-march', 'Turkish March', 'Mozart', '#ff8a5c'),
@@ -22,7 +21,6 @@ export const SHELVES = [
   },
   {
     name: 'Bands and beats',
-    hint: 'They sound while you keep tapping',
     songs: [
       track('city-sunshine', 'City Sunshine', 'Kevin MacLeod', '#ffc145'),
       track('chronos', 'Chronos', 'Alexander Nakarada', '#5aa9e6'),
