@@ -7,6 +7,8 @@ const POINTS = { perfect: 100, great: 80, good: 65, off: 50 };
 const LIVES = { three: 3, one: 1, none: Infinity };
 const GRACE = 0.7; // seconds after losing a life before another can go
 const HEAL = 50; // combo that wins a life back
+const FLASH = 420; // how long a tapped tile stays lit, in milliseconds
+const SPAN = 20; // Rush measures speed over this many tiles tapped in a row
 const SLIDE = 0.028; // how quickly the board catches up with a tap, in seconds
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -38,8 +40,8 @@ export class Game {
    * song.follow says how a recording behaves: 'aloud' plays on whatever the
    * player does, 'tapped' sounds only while they keep tapping.
    */
-  load({ song, chart, map, tint, settings, watch, mode, option }) {
-    Object.assign(this, { song, chart, map, tint, settings, watch, mode, option });
+  load({ song, chart, map, tint, settings, watch, mode, option, best = 0 }) {
+    Object.assign(this, { song, chart, map, tint, settings, watch, mode, option, best });
     this.flow = !!mode.flow;
     this.lanes = option?.lanes || 4;
     this.above = this.lanes === 6 ? 5 : 4; // rows over the one to tap
@@ -50,6 +52,7 @@ export class Game {
     this.lastTap = { lane: -1, at: -9 };
     this.head = 0; this.cursor = 0;
     this.speed = 1; this.topSpeed = 1; this.elapsed = 0; this.shown = '';
+    this.streak = []; this.pace = 0; this.topPace = 0; this.tapped = 0;
     if (this.flow) this.loadFlow(); else this.loadSteps();
     this.startLane = this.tiles[0].lane;
     this.resize();
@@ -100,7 +103,6 @@ export class Game {
     this.tiles = [];
     this.view = 0; // row on show, sliding after the row to tap
     this.next = 0; // lowest tile not yet tapped
-    this.tapped = 0;
     this.leg = 1;
     this.lives = 1;
     this.musicAt = Math.max(0, this.chart.tiles[0].from - 0.02);
@@ -133,7 +135,10 @@ export class Game {
     this.lane = this.w / (this.lanes || 4);
     this.above ??= 4;
     // Every tile on every song and level is exactly one cell of this grid.
-    this.cell = this.h / (this.above + 1.3);
+    // Rows are a whole number of screen pixels, so tiles and lines share their edges.
+    this.rowPx = Math.round((this.h * this.dpr) / (this.above + 1.3));
+    this.cell = this.rowPx / this.dpr;
+    this.edges = Array.from({ length: (this.lanes || 4) + 1 }, (_, i) => Math.round((i * this.canvas.width) / (this.lanes || 4)));
     // The score block ends here (its height follows the iPhone's notch).
     this.veil = this.hooks.hudHeight() + 26;
     this.line = this.cell * this.above;
@@ -145,7 +150,9 @@ export class Game {
       return face;
     });
     this.red = this.sprite(() => '#e3122d');
+    this.lit = this.sprite(() => '#ffc21a', '#a35a00');
     this.wash = null;
+    this.felt = null;
     if (this.state && this.state !== 'idle') this.draw();
   }
 
@@ -214,6 +221,7 @@ export class Game {
         if (this.flow) {
           const from = Math.max(this.lead, this.time - Math.max(0.9, this.unit * 2) * this.speed);
           this.graceUntil = this.time + 1;
+          this.streak = [];
           this.time = from;
           this.startMusic(from);
         } else {
@@ -285,14 +293,14 @@ export class Game {
       }
     }
     while (this.head < tiles.length && tiles[this.head].state !== WAIT && this.yOf(tiles[this.head].row) - this.cell > this.h) this.head++;
-    // Arcade fills the bar through the song; Rush fills it on the way to double speed.
+    // Arcade fills the bar through the song; in Rush the board warms up on the way to double speed.
     const part = clamp(this.lap ? this.speed - 1 : (now - this.first) / (this.last - this.first), 0, 1);
     const stars = part >= 1 ? 3 : part >= 2 / 3 ? 2 : part >= 1 / 3 ? 1 : 0;
     if (stars > this.stars) { this.stars = stars; this.dirty = true; }
     this.part = part;
-    if (this.lap && this.speed.toFixed(1) !== this.shown) { this.shown = this.speed.toFixed(1); this.dirty = true; }
     if (this.dirty) this.hud();
-    this.hooks.onProgress(part);
+    // Rush: how close the run is to the high score.
+    this.hooks.onProgress(this.lap ? (this.best ? clamp(this.topPace / this.best, 0, 1) : 0) : part);
     if (now >= this.endAt && tiles[tiles.length - 1].state !== WAIT) this.finish(true);
     else if (now > this.endAt - 1.2 && !this.fading && tiles[tiles.length - 1].state !== WAIT) { this.fading = true; this.audio.fade(1.1); }
   }
@@ -325,7 +333,7 @@ export class Game {
     this.hud();
     const c = this.counts;
     const result = {
-      cleared, elapsed: this.elapsed, tapped: this.tapped, topSpeed: this.topSpeed, score: this.score, stars: cleared ? 3 : this.stars, counts: c,
+      cleared, elapsed: this.elapsed, tapped: this.tapped, topSpeed: this.topSpeed, pace: Math.round(this.topPace * 100) / 100, score: this.score, stars: cleared ? 3 : this.stars, counts: c,
       bestCombo: this.bestCombo, part: cleared ? 1 : this.part || 0,
       crown: cleared && c.missed === 0 && !this.slipped && !this.revived,
       canRevive: this.flow && !cleared && !this.revived && this.settings.lives === 'three', watch: this.watch,
@@ -441,6 +449,24 @@ export class Game {
     } else this.fill();
   }
 
+  /**
+   * Rush score: tiles a second over the last unbroken run of taps. The clock
+   * used is the slower of the player's and the song's, so tapping a few tiles
+   * early cannot pass for speed.
+   */
+  measure(t) {
+    const { streak } = this;
+    streak.push({ at: performance.now() / 1000, t: t.t, speed: this.speed });
+    if (streak.length > SPAN) streak.shift();
+    const a = streak[0];
+    const b = streak[streak.length - 1];
+    if (streak.length < 5) return;
+    const played = Math.abs(b.at - a.at);
+    const written = (b.t - a.t) / ((a.speed + b.speed) / 2);
+    this.pace = (streak.length - 1) / Math.max(played, written);
+    if (streak.length === SPAN) this.topPace = Math.max(this.topPace, this.pace);
+  }
+
   hit(t, now) {
     // Measured in real time, so Rush is no stricter at speed.
     const off = this.watch ? 0 : Math.abs(now - t.t) / this.speed;
@@ -453,6 +479,8 @@ export class Game {
     if (this.combo % HEAL === 0 && this.lives < LIVES[this.settings.lives]) this.lives++;
     t.lit = performance.now();
     t.state = DONE;
+    this.tapped++;
+    if (this.lap) this.measure(t);
     this.word = kind === 'off' ? (now < t.t ? 'Early' : 'Late') : { perfect: 'Perfect', great: 'Great', good: 'Good' }[kind];
     if (!this.watch) {
       if (this.song.buffer) this.audio.open(Math.max(0.35, (t.to - now) / this.speed + 0.3));
@@ -470,6 +498,7 @@ export class Game {
 
   hurt() {
     this.combo = 0;
+    this.streak = [];
     this.dirty = true;
     if (this.time < this.graceUntil) return;
     this.graceUntil = this.time + GRACE;
@@ -482,17 +511,21 @@ export class Game {
 
   multiplier() { return 1 + Math.min(3, Math.floor(this.combo / 25)); }
 
-  /** The large figure at the top: points, or the clock. */
+  /** The large figure at the top: points, speed in Rush, or the clock. */
   big() {
+    if (this.lap) return this.pace.toFixed(2);
     if (this.flow) return this.score.toLocaleString();
     const { seconds } = this.option;
     return seconds ? Math.max(0, this.allowed() - this.elapsed).toFixed(1) : this.elapsed.toFixed(1);
   }
 
   notes() {
+    if (this.lap) {
+      if (this.best && this.topPace > this.best) return ['Tiles a second', `New high, ${this.topPace.toFixed(2)}`];
+      return ['Tiles a second', this.best ? `High score ${this.best.toFixed(2)}` : ''];
+    }
     if (this.flow) {
       const times = this.multiplier() > 1 ? `, ×${this.multiplier()}` : '';
-      if (this.lap) return [this.word, `Speed ${this.speed.toFixed(1)}${times}`];
       return [this.word, this.combo > 4 ? `${this.combo} in a row${times}` : ''];
     }
     const { tiles, leg } = this.option;
@@ -512,15 +545,16 @@ export class Game {
   // -------------------------------------------------------------- drawing
 
   /** Draw one tile once, then stamp it: far cheaper than shaping it every frame. */
-  sprite(fill) {
+  sprite(fill, rim) {
     const c = document.createElement('canvas');
     c.width = Math.round((this.lane - 3) * this.dpr);
     c.height = Math.round((this.cell - 3) * this.dpr);
     const g = c.getContext('2d');
     g.fillStyle = fill(g, c.width, c.height);
     g.beginPath();
-    if (g.roundRect) g.roundRect(0, 0, c.width, c.height, 6 * this.dpr); else g.rect(0, 0, c.width, c.height);
+    if (g.roundRect) g.roundRect(0, 0, c.width, c.height, 5 * this.dpr); else g.rect(0, 0, c.width, c.height);
     g.fill();
+    if (rim) { g.clip(); g.strokeStyle = rim; g.lineWidth = 6 * this.dpr; g.stroke(); return c; }
     if (typeof g.fillStyle !== 'string') {
       g.fillStyle = 'rgba(255,255,255,.2)';
       g.fillRect(6.5 * this.dpr, 3.5 * this.dpr, c.width - 13 * this.dpr, 1.5 * this.dpr);
@@ -528,7 +562,16 @@ export class Game {
     return c;
   }
 
-  tileAt(image, lane, y) { this.g.drawImage(image, lane * this.lane + 1.5, y + 1.5, this.lane - 3, this.cell - 3); }
+  /** Fill one cell. y is the cell's top in screen pixels; size 1 is the full cell, never more. */
+  tileAt(image, lane, y, size = 1) {
+    const gap = Math.max(1, Math.round(this.dpr));
+    const x = this.edges[lane] + gap;
+    const w = this.edges[lane + 1] - this.edges[lane] - gap * 2;
+    const h = this.rowPx - gap * 2;
+    const dx = Math.round((w * (1 - size)) / 2);
+    const dy = Math.round((h * (1 - size)) / 2);
+    this.g.drawImage(image, x + dx, y + gap + dy, w - dx * 2, h - dy * 2);
+  }
 
   /** Background colours only change as stars are won. */
   washes(s) {
@@ -548,7 +591,7 @@ export class Game {
   }
 
   draw(clock = performance.now()) {
-    const { g, w, h, lane, line, cell } = this;
+    const { g, w, h, line, cell } = this;
     if (!w || !this.tiles) return;
     g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
 
@@ -560,68 +603,75 @@ export class Game {
     g.fillStyle = wash.sky;
     g.fillRect(0, 0, w, h);
 
-    // The felt sits under the tiles, across the middle of the row being played.
-    g.fillStyle = 'rgba(142,18,48,.09)';
-    g.fillRect(0, line - cell / 2, w, cell);
+    // The grid and the tiles are placed from one number, in whole screen
+    // pixels, so a tile always sits exactly inside its square.
+    const { rowPx, dpr } = this;
+    const pw = this.canvas.width;
+    const ph = this.canvas.height;
+    const base = Math.round((line + this.rowNow() * cell) * dpr - rowPx / 2);
+    const place = (row) => base - row * rowPx;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+
+    // Where nothing flows, mark the row to tap. It is a row of the grid and moves with it.
+    if (!this.flow && this.state !== 'over') { g.fillStyle = 'rgba(142,18,48,.09)'; g.fillRect(0, place(Math.min(this.next, this.tiles.length - 1)), pw, rowPx); }
+
+    const thick = Math.max(1, Math.round(dpr));
+    const half = Math.floor(thick / 2);
+    g.fillStyle = `rgba(0,0,0,${0.3 + s * 0.04})`;
+    for (let i = 1; i < this.lanes; i++) g.fillRect(this.edges[i] - half, 0, thick, ph);
+    for (let y = base % rowPx; y < ph; y += rowPx) g.fillRect(0, y - half, pw, thick);
+
     // The line is for keeping time, so it is only there when the board flows.
-    if (this.flow) { g.fillStyle = '#8e1230'; g.fillRect(0, line - 2, w, 4); }
+    if (this.flow) { g.fillStyle = '#8e1230'; g.fillRect(0, Math.round((line - 2) * dpr), pw, Math.round(4 * dpr)); }
 
-    const now = this.rowNow();
-    g.fillStyle = `rgba(0,0,0,${0.17 + s * 0.03})`;
-    for (let i = 1; i < this.lanes; i++) g.fillRect(Math.round(i * lane) - 0.5, 0, 1, h);
-    for (let row = Math.floor(now - 2); ; row++) {
-      const y = line - (row + 0.5 - now) * cell;
-      if (y < 0) break;
-      g.fillRect(0, y - 0.5, w, 1);
-    }
-
-    const place = (row) => line - (row - now) * cell - cell / 2;
     this.wrong = this.wrong.filter((f) => clock - f.at < 700);
     for (const f of this.wrong) {
-      g.globalAlpha = 1 - ((clock - f.at) / 700) ** 2;
+      g.globalAlpha = clamp(1 - ((clock - f.at) / 700) ** 2, 0, 1);
       this.tileAt(this.red, f.lane, place(f.row));
       g.globalAlpha = 1;
     }
     for (let i = this.head; i < this.tiles.length; i++) {
       const t = this.tiles[i];
       const y = place(t.row);
-      if (y + cell < 0) break;
-      if (y > h) continue;
+      if (y + rowPx < 0) break;
+      if (y > ph) continue;
       if (t.state === MISSED) this.tileAt(this.red, t.lane, y);
-      else {
-        // A played tile melts evenly into a pale trace of itself.
-        const k = t.state === WAIT ? 0 : clamp((clock - t.lit) / 200, 0, 1);
-        if (k) g.globalAlpha = 0.14 + 0.86 * (1 - k) ** 2;
-        this.tileAt(this.black, t.lane, y);
-        g.globalAlpha = 1;
-      }
+      else if (t.state === WAIT) this.tileAt(this.black, t.lane, y);
+      else this.drawTapped(t, y, clock);
     }
     if (this.state === 'ready') this.drawStart(clock, place(this.flow ? this.startRow : 0));
 
     // Clear sky behind the score.
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.fillStyle = wash.top;
     g.fillRect(0, 0, w, this.veil);
   }
 
-  paint(lane, y, fill) {
+  /**
+   * A tapped tile lights up gold and gives, like a key going down, then settles
+   * to a pale gold square. It all stays inside the tile's own cell.
+   */
+  drawTapped(t, y, clock) {
     const { g } = this;
-    g.fillStyle = fill;
-    g.beginPath();
-    if (g.roundRect) g.roundRect(lane * this.lane + 1.5, y + 1.5, this.lane - 3, this.cell - 3, 6);
-    else g.rect(lane * this.lane + 1.5, y + 1.5, this.lane - 3, this.cell - 3);
-    g.fill();
+    const k = clamp((clock - t.lit) / FLASH, 0, 1);
+    const give = this.still.matches ? 0 : Math.sin(Math.min(1, k * 2.4) * Math.PI) * 0.12;
+    const fade = clamp((k - 0.3) / 0.7, 0, 1);
+    g.globalAlpha = 0.3 + 0.7 * (1 - fade) ** 1.5;
+    this.tileAt(this.lit, t.lane, y, 1 - give);
+    g.globalAlpha = 1;
   }
 
   drawStart(clock, y) {
-    const { g, lane, cell } = this;
-    this.paint(this.startLane, y, '#8e1230');
+    const { g, lane, dpr } = this;
+    this.felt ??= this.sprite(() => '#8e1230');
+    this.tileAt(this.felt, this.startLane, y);
     const pulse = this.still.matches ? 0 : (Math.sin(clock / 300) + 1) / 2;
     g.fillStyle = '#fff';
     g.globalAlpha = 1 - pulse * 0.25;
     g.textAlign = 'center';
     g.textBaseline = 'middle';
-    g.font = `700 ${Math.round(clamp(lane * 0.24, 18, 30))}px Gabarito, system-ui, sans-serif`;
-    g.fillText(this.watch ? 'Watch' : 'Start', (this.startLane + 0.5) * lane, y + cell / 2);
+    g.font = `700 ${Math.round(clamp(lane * 0.24, 18, 30) * dpr)}px Gabarito, system-ui, sans-serif`;
+    g.fillText(this.watch ? 'Watch' : 'Start', (this.edges[this.startLane] + this.edges[this.startLane + 1]) / 2, y + this.rowPx / 2);
     g.globalAlpha = 1;
   }
 }

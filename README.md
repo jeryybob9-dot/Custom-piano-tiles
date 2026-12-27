@@ -37,7 +37,7 @@ Slow or sparse piano pieces top out lower.
 | Mode | How it works |
 | --- | --- |
 | Arcade | The board flows with the song, once through |
-| Rush | The song loops and speeds up without stopping, up to three times normal speed. Recordings rise in pitch as they do |
+| Rush | The song loops and speeds up without stopping, up to three times normal speed. Your score is your fastest 20 tiles in a row, in tiles a second, and the aim is to beat your high score for that song and level. Recordings rise in pitch as they speed up |
 | Classic | The board moves only when you tap. Clear 25, 50 or 100 tiles, or 50 on a 5×5 or 6×6 board, as fast as you can |
 | Zen | Like Classic, but you have 8, 15, 25 or 30 seconds to tap as many tiles as you can |
 | Relay | 8 seconds to tap 50 tiles. Each 50 adds 8 more seconds, and your score is the total |
@@ -45,9 +45,9 @@ Slow or sparse piano pieces top out lower.
 - Songs you add play straight through. Built-in recordings also run without a break, but you only hear them while you keep tapping. On piano pieces every tap plays its own notes.
 - In Classic, Zen and Relay one wrong tile ends the run. Their best results are shared by all songs.
 
-In Arcade and Rush:
+In Arcade and Rush a tile counts whenever you tap it while it is on the screen:
 
-- A tile counts whenever you tap it while it is on the screen. The closer it is to the red line, the more points: 100 for perfect down to 50.
+- In Arcade, the closer it is to the red line, the more points: 100 for perfect down to 50.
 - You lose a life by tapping an empty square, or by letting a tile slide off the bottom.
 
 ## Tests

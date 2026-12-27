@@ -3,7 +3,7 @@
 
 export const MODES = [
   { id: 'arcade', name: 'Arcade', flow: true, note: 'Tap along as the song plays' },
-  { id: 'rush', name: 'Rush', flow: true, note: 'The song goes round and round, and keeps speeding up' },
+  { id: 'rush', name: 'Rush', flow: true, note: 'The song loops and keeps speeding up. Your score is the most tiles a second you reach' },
   {
     id: 'classic', name: 'Classic', note: 'Clear the tiles as fast as you can',
     options: [

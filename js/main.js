@@ -182,10 +182,10 @@ const chosen = () => {
 /** Where a best score is kept: per song in the flowing modes, shared in the rest. */
 function bestKey({ mode, option }, song, level) {
   if (mode.id === 'arcade') return [song.id, level];
-  if (mode.id === 'rush') return [song.id, `rush-${level}`];
+  if (mode.id === 'rush') return [song.id, `speed-${level}`];
   return ['any', `${mode.id}-${option.id}`];
 }
-const showBest = (mode, score) => (mode.id === 'classic' ? `${(score / 1000).toFixed(3)} s` : score.toLocaleString());
+const showBest = (mode, score) => (mode.id === 'classic' ? `${(score / 1000).toFixed(3)} s` : mode.id === 'rush' ? score.toFixed(2) : score.toLocaleString());
 
 const radios = (name, list, on) => list.map((o) => `<label><input type="radio" name="${name}" value="${o.id}"${o.id === on ? ' checked' : ''}><span>${o.label || o.name}</span></label>`).join('');
 
@@ -215,7 +215,7 @@ function pickLevel() {
   $('s-bpm').textContent = Math.round(current.map.bpm);
   const top = store.best(...bestKey(pick, current.song, level));
   $('s-best').textContent = top ? showBest(pick.mode, top.score) : 'None';
-  $('s-best-name').textContent = pick.mode.flow ? 'Your best' : `Your best, ${pick.option.says}`;
+  $('s-best-name').textContent = pick.mode.id === 'rush' ? 'High score' : pick.mode.flow ? 'Your best' : `Your best, ${pick.option.says}`;
   $('facts').classList.toggle('one', !pick.mode.flow);
   [...$('facts').children].forEach((el, i) => { el.hidden = i < 3 && !pick.mode.flow; });
   drawWave();
@@ -280,7 +280,7 @@ audio.onInterrupt = () => game.pause();
 
 const HINTS = {
   arcade: 'Tap tiles any time they are on screen. The closer to the red line, the more points',
-  rush: 'It starts at normal speed and never stops climbing',
+  rush: 'Keep up as it speeds up. Your fastest 20 tiles in a row set your score',
   classic: 'Tap the lowest tile each time. The clock starts with your first tap',
   zen: 'Tap the lowest tile each time. The clock starts with your first tap',
   relay: 'Reach 50 tiles before the clock runs out to win 8 more seconds',
@@ -296,9 +296,9 @@ function startGame(watch = false) {
   const { mode, option } = watch ? { mode: MODES[0] } : chosen();
   $('hint').textContent = HINTS[mode.id];
   $('hint').hidden = watch;
-  $('stage').classList.toggle('stage-steps', !mode.flow);
+  $('stage').classList.toggle('stage-steps', mode.id !== 'arcade');
   show('stage');
-  game.load({ song: source, chart, map, tint: song.tint, settings, watch, mode, option });
+  game.load({ song: source, chart, map, tint: song.tint, settings, watch, mode, option, best: store.best(...bestKey({ mode, option }, song, chart.level))?.score });
 }
 
 const seconds = (s) => `${s.toFixed(3)} s`;
@@ -309,6 +309,8 @@ function finish(r) {
   const pick = { mode: game.mode, option: game.option };
   const { mode, option } = pick;
   const timed = mode.id === 'classic';
+  const rush = mode.id === 'rush';
+  if (rush) r.score = r.pace;
   if (!mode.flow) r.score = timed ? Math.round(r.elapsed * 1000) : r.tapped;
   const counts = timed ? r.cleared : !r.practice && r.score > 0;
   const [id, key] = bestKey(pick, song, chart.level);
@@ -316,18 +318,21 @@ function finish(r) {
   const record = counts && store.recordResult(id, key, r, timed);
   const was = old && showBest(mode, old);
 
-  $('r-stars').hidden = !mode.flow;
+  $('r-stars').hidden = mode.id !== 'arcade';
   $('r-stars').innerHTML = [0, 1, 2].map((i) => STAR.replace('<svg', `<svg class="${i < r.stars ? 'won' : ''}"`)).join('');
   if (mode.id === 'arcade') $('r-head').textContent = r.crown ? 'Every tile hit' : r.cleared ? 'Song complete' : `Stopped at ${Math.floor(r.part * 100)}%`;
-  else if (mode.id === 'rush') $('r-head').textContent = `Reached ${r.topSpeed.toFixed(2)} times speed`;
+  else if (rush) $('r-head').textContent = record && old ? 'New high score' : 'Your speed';
   else $('r-head').textContent = !r.cleared ? 'Wrong tile' : timed ? 'All clear' : 'Time’s up';
   $('r-song').textContent = mode.flow ? `${song.title}, ${mode.name} on ${LEVELS[chart.level].name}` : `${mode.name}, ${option.says}`;
-  $('r-score').textContent = timed && !r.cleared ? `${r.tapped}/${option.tiles}` : timed ? r.elapsed.toFixed(3) : r.score.toLocaleString();
-  $('r-unit').textContent = mode.flow ? '' : timed && r.cleared ? 'seconds' : 'tiles';
+  $('r-score').textContent = timed && !r.cleared ? `${r.tapped}/${option.tiles}` : timed ? r.elapsed.toFixed(3) : showBest(mode, r.score);
+  $('r-unit').textContent = rush ? 'tiles a second' : mode.flow ? '' : timed && r.cleared ? 'seconds' : 'tiles';
   $('r-record').textContent = r.practice ? 'No fail is on, so this score is not saved'
     : timed && !r.cleared ? `Clear all ${option.tiles} to set a time`
+      : rush && !r.score ? 'Tap 20 tiles in a row to set a speed'
+      : rush && record ? (old ? `Up from ${was}` : 'Your first high score on this level')
+      : rush ? `High score ${was}, ${(old - r.score).toFixed(2)} to beat`
       : record && old ? `New best, ${timed ? 'down' : 'up'} from ${was}` : record ? (mode.id === 'arcade' ? 'First score on this level' : 'Your first result here') : old ? `Your best is ${was}` : '';
-  const rows = mode.flow
+  const rows = rush ? { Tiles: r.tapped, Missed: r.counts.missed, 'In a row': r.bestCombo, 'Song speed': `${r.topSpeed.toFixed(2)}×` } : mode.flow
     ? { Perfect: r.counts.perfect, Great: r.counts.great, Good: r.counts.good, 'Off beat': r.counts.off, Missed: r.counts.missed, 'In a row': r.bestCombo }
     : { Tiles: r.tapped, 'A second': (r.tapped / Math.max(0.1, r.elapsed)).toFixed(2), Time: seconds(r.elapsed) };
   $('r-counts').innerHTML = Object.entries(rows).map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');

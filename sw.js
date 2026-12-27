@@ -1,6 +1,6 @@
 // Offline support: the app and piano are stored on first visit, each built-in
 // song the first time it is opened.
-const VERSION = 'v3';
+const VERSION = 'v4';
 const SHELL = `shell-${VERSION}`;
 const SONGS = 'songs-v2';
 const FILES = [
