@@ -3,6 +3,7 @@
 
 const AHEAD = 0.18; // when only watching, schedule notes this far in front, in seconds
 const KEYS = 0.85; // piano volume
+const DELAY = 0.07; // from a tap to the start of the song, in seconds
 
 export class Audio {
   constructor() {
@@ -148,7 +149,9 @@ export class Audio {
   start(song, from, { how = 'silent', rate = 1, climb = 0, top = rate, loop } = {}) {
     this.stop();
     const { ctx } = this;
-    const play = { at: ctx.currentTime + 0.05, from, rate, climb, top, how, heard: how !== 'silent', stopped: false, next: 0 };
+    const play = { at: ctx.currentTime + DELAY, from, rate, climb, top, how, heard: how !== 'silent', stopped: false, next: 0 };
+    play.lag = play.heard ? this.latency() : 0;
+    play.ease = DELAY + play.lag;
     for (const [bus, v] of [[this.music.gain, 1], [this.keys.gain, KEYS]]) {
       bus.cancelScheduledValues(0);
       bus.setValueAtTime(v, ctx.currentTime);
@@ -198,23 +201,34 @@ export class Audio {
     return climb ? (Math.sqrt(rate * rate + 2 * climb * distance) - rate) / climb : distance / rate;
   }
 
-  /** Seconds since start as heard now, or at a past performance.now(). */
+  /**
+   * Seconds since start as heard now, or at a past performance.now(). Sound
+   * takes a moment to begin and to reach the ear. The board spends that moment
+   * gathering speed from a standstill, so it neither waits nor steps back.
+   */
   since(at) {
     const p = this.play;
     if (this.drift === null) this.drift = this.ctx.currentTime - performance.now() / 1000;
-    return at / 1000 + this.drift - p.at - (p.heard ? this.latency() : 0);
+    const t = at / 1000 + this.drift - p.at - p.lag;
+    if (p.ease < 0 || t >= p.ease) return t;
+    const since = Math.max(0, t + p.ease);
+    return (since * since) / (4 * p.ease);
   }
 
   /**
    * Called once a frame. The audio clock moves in uneven steps, so the board
    * rides the screen's smooth clock and is only nudged, never jerked, towards
    * the sound. With nothing playing by itself there is nothing to follow.
+   * Even a big gap, such as a phone slow to wake its speaker, is closed by
+   * running a little fast or slow, never by moving the tiles in one go.
    */
   settle() {
     if (!this.play?.heard || this.drift === null) return;
     const error = this.ctx.currentTime - performance.now() / 1000 - this.drift;
-    if (Math.abs(error) > 0.08) this.drift += error;
-    else this.drift += Math.max(-0.0002, Math.min(0.0002, error * 0.03));
+    const size = Math.abs(error);
+    const most = size < 0.03 ? 0.0002 : 0.0025;
+    this.drift += size > 0.5 ? error : Math.max(-most, Math.min(most, error * 0.03 + (size < 0.03 ? 0 : error)));
+    this.play.lag += Math.max(-0.0005, Math.min(0.0005, this.latency() - this.play.lag));
   }
 
   /** Where the board is in the song right now, or at a past performance.now(). */
@@ -235,7 +249,7 @@ export class Audio {
     const t = this.ctx.currentTime;
     p.from += Math.max(0, t - p.at) * p.rate;
     p.at = Math.max(t, p.at);
-    Object.assign(p, { rate, top: rate, climb: 0 });
+    Object.assign(p, { rate, top: rate, climb: 0, ease: -1 });
     p.src?.playbackRate.setValueAtTime(rate, t);
   }
 

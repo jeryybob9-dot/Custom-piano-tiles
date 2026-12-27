@@ -76,19 +76,28 @@ function feel(map) {
   return three < two * 0.8 ? 3 : 2;
 }
 
-/** The rows of the board: one time for each, evenly dividing the beat. */
+/** The usual length of a beat, and whether it splits in twos or threes. */
+function pulse(map) {
+  const gaps = map.beats.slice(1).map((t, i) => t - map.beats[i]).sort((a, b) => a - b);
+  return { beat: gaps[gaps.length >> 1] || 0.5, split: feel(map) };
+}
+
+/** How finely a level divides the beat. */
 function makeRows(map, level) {
   const { step } = LEVELS[level];
-  const { beats } = map;
-  const gaps = beats.slice(1).map((t, i) => t - beats[i]).sort((a, b) => a - b);
-  const beat = gaps[gaps.length >> 1] || 0.5;
-  const split = feel(map);
+  const { beat, split } = pulse(map);
   // Threes leave a wide hole between one and three rows a beat; Medium reaches across it.
   const least = step * (split === 3 && level === 2 ? 0.76 : 0.99);
   const div = [split * 4, split * 2, split].find((d) => beat / d >= least) || 1;
   // Very quick beats are grouped instead, keeping the first beat of the bar.
   let every = 1;
   if (div === 1 && beat < step * 0.99) every = map.meter === 3 ? 3 : beat * 2 >= step * 0.99 ? 2 : 4;
+  return divide(map, beat, div, every);
+}
+
+/** The rows of the board: one time for each, evenly dividing the beat. */
+function divide(map, beat, div, every) {
+  const { beats } = map;
   const rows = [];
   for (let i = every > 1 ? map.barPhase % every : 0; i < beats.length; i += every) {
     const next = beats[i + every] ?? beats[i] + beat * every;
@@ -239,5 +248,29 @@ export function buildChart(map, level) {
   const tiles = lay(rows, map, level);
   shareSound(tiles, map);
   const span = tiles.length ? tiles[tiles.length - 1].t - tiles[0].t : 1;
-  return { level, tiles, rows: rows.map((r) => r.t), unit, perBar, rate: tiles.length / Math.max(1, span) };
+  return { level, tiles, rows: rows.map((r) => r.t), unit, perBar, rate: tiles.length / Math.max(1, span), duration: map.duration };
+}
+
+/** Tiles a second to start from where the player does not choose a level. */
+export const PACE = 3.6;
+
+/**
+ * A steady stream with a tile in every row, for the modes that have no levels.
+ * A recording gets the division of its own beat closest to PACE. A piano piece
+ * gives each tile its next note or chord, so it runs at exactly PACE.
+ */
+export function buildStream(map) {
+  if (map.kind === 'score') {
+    const unit = 1 / PACE;
+    const tiles = map.events.map((e, i) => ({ i, row: i, t: i * unit, from: i * unit, until: (i + 1) * unit, notes: e.notes.map((n) => [n, 0]) }));
+    return { tiles, rows: tiles.map((t) => t.t), unit, perBar: 1, rate: PACE, duration: tiles.length * unit };
+  }
+  const { beat, split } = pulse(map);
+  const off = ([div, every]) => Math.abs(Math.log((beat * every) / div * PACE));
+  const [div, every] = [[split * 4, 1], [split * 2, 1], [split, 1], [1, 1], [1, map.meter === 3 ? 3 : 2]].sort((a, b) => off(a) - off(b))[0];
+  const { rows, unit, perBar } = divide(map, beat, div, every);
+  const first = rows.findIndex((r) => r.t >= map.events[0].t - unit * 0.5);
+  const tiles = rows.slice(first).filter((r) => r.t < map.duration - 0.2)
+    .map((r, i) => ({ i, row: first + i, t: r.t, from: r.t, until: r.t + unit }));
+  return { tiles, rows: rows.map((r) => r.t), unit, perBar, rate: 1 / unit, duration: map.duration };
 }

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Custom Piano Tiles</title>
-<meta name="claude:search" content="A piano tiles game for iPhone. Players tap black tiles on a white grid and never touch the white ones. Choose built-in piano pieces and band tracks, or add your own MP3, which is scanned for its beat and turned into tiles. Modes: Classic, Arcade, Zen, Rush, Relay and Arcade+. Eight difficulty levels from Easy to Demon. The look is a flat full-screen black and white checkerboard.">
+<meta name="claude:search" content="A piano tiles game for iPhone. Players tap black tiles on a white grid and never touch the white ones. Only Arcade has levels. Choose built-in piano pieces and band tracks, or add your own MP3, which is scanned for its beat and turned into tiles. Modes: Classic, Arcade, Zen, Rush, Relay and Arcade+. Eight difficulty levels from Easy to Demon. The look is a flat full-screen black and white checkerboard.">
 <meta name="description" content="A piano tiles game that turns any MP3 into a level, timed to its real beat.">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#ffffff">
@@ -77,11 +77,17 @@
 <section id="more" class="screen" hidden aria-labelledby="more-title">
   <header>
     <button class="back" data-go="home" aria-label="Back to menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
-    <h2 id="more-title">Tile colours</h2>
+    <h2 id="more-title">More</h2>
   </header>
+  <h3 class="first">Tile colours</h3>
   <div id="sample" aria-hidden="true"></div>
   <div id="colors" role="group" aria-label="Tile colours"></div>
   <p class="about">Pick one colour or mix several.</p>
+  <h3><label for="glide">Tile movement</label></h3>
+  <p class="about">How the board follows your taps in Classic, Zen and Relay.</p>
+  <div class="glide"><span>Smoother</span><input id="glide" type="range" min="0" max="4" step="1"><span>Faster</span></div>
+  <h3>Played on this phone</h3>
+  <dl class="totals"><div><dt>Games</dt><dd id="t-games"></dd></div><div><dt>Tiles tapped</dt><dd id="t-tiles"></dd></div></dl>
   <h3>About</h3>
   <p class="about">Songs you add stay on this device.</p>
   <p class="about">Piano pieces are public domain, engraved by Mutopia Project volunteers. Piano sound: Salamander Grand by Alexander Holm (CC BY 3.0). Bands and beats: Kevin MacLeod and Alexander Nakarada, from FreePD (CC0).</p>

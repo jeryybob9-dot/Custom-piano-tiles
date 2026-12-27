@@ -81,7 +81,7 @@ function write(key, value) {
   try { localStorage.setItem(`cpt.${key}`, JSON.stringify(value)); } catch { /* memory only */ }
 }
 
-const DEFAULTS = { level: 0, mode: 'arcade', plus: 'bomb', colors: [0], song: 'fur-elise' };
+const DEFAULTS = { level: 0, mode: 'arcade', colors: [0], glide: 1, song: 'fur-elise' };
 export const settings = () => ({ ...DEFAULTS, ...read('settings', {}) });
 export const saveSettings = (patch) => write('settings', { ...settings(), ...patch });
 
@@ -96,4 +96,11 @@ export function recordResult(id, key, score, lowest = false) {
   all[id] = { ...all[id], [key]: { score } };
   write('bests', all);
   return true;
+}
+
+/** How much has been played on this device, over every mode. */
+export const totals = () => ({ games: 0, tiles: 0, ...read('totals', {}) });
+export function countGame(tiles) {
+  const t = totals();
+  write('totals', { games: t.games + 1, tiles: t.tiles + tiles });
 }

@@ -48,8 +48,13 @@ svg { flex: none; width: 26px; height: 26px; fill: none; stroke: currentColor; s
 .checks > :nth-child(4n+2), .checks > :nth-child(4n+3) { background: var(--black); color: var(--white); }
 .checks > :last-child:nth-child(odd) { grid-column: 1 / -1; }
 .checks small { font-size: 15px; font-weight: 600; opacity: .82; font-variant-numeric: tabular-nums; }
-.checks > button:active { background: #c3c3c8; color: var(--black); }
+.checks > button:active, .checks.tall > button:nth-child(n):active { background: #c3c3c8; color: var(--black); }
 .checks .big { font-size: 46px; letter-spacing: -.02em; }
+.checks .word { font-size: 31px; letter-spacing: -.01em; }
+.checks.tall { grid-template-columns: 1fr; }
+.checks.tall > :nth-child(n) { grid-column: 1; background: var(--white); color: var(--black); }
+.checks.tall > :nth-child(even) { background: var(--black); color: var(--white); }
+.checks.tall .big { font-size: 56px; }
 .checks > :disabled { opacity: 1; cursor: default; }
 .checks > :disabled > * { opacity: .35; }
 
@@ -77,7 +82,10 @@ header { display: flex; align-items: center; gap: 4px; padding: calc(var(--top) 
 #setup header { align-items: flex-start; }
 #setup header div { padding-top: 8px; }
 #mode-note { color: var(--soft); margin-top: 4px; min-height: 2.7em; max-width: 30em; }
-#setup > .song { min-height: 76px; }
+#setup > .song { min-height: 76px; flex: none; }
+#options { grid-auto-rows: minmax(88px, 1fr); }
+#options > :last-child { padding-bottom: calc(8px + var(--foot)); }
+#setup:has(#options:not([hidden])) { height: auto; min-height: 100%; }
 
 /* ------------------------------------------------------------ levels */
 
@@ -89,7 +97,6 @@ header { display: flex; align-items: center; gap: 4px; padding: calc(var(--top) 
 #twists :checked + span { background: var(--black); color: var(--white); border-color: var(--black); }
 #twists :focus-visible + span { outline: 4px solid var(--tap); outline-offset: -4px; }
 #twist-note { padding: 10px 14px 0; color: var(--soft); }
-#twists[hidden] + p { display: none; }
 .level { padding: 18px 14px 0; }
 .level h3 { font-size: 46px; line-height: 1; font-weight: 900; letter-spacing: -.035em; }
 .level p { color: var(--soft); margin-top: 6px; }
@@ -138,17 +145,22 @@ dd { font-size: 22px; font-weight: 800; font-variant-numeric: tabular-nums; line
 #colors button { height: 72px; display: grid; place-items: center; background: var(--c); color: #fff; }
 #colors svg { opacity: 0; stroke-width: 4; }
 #colors [aria-pressed=true] svg { opacity: 1; }
+#more h3.first { padding: 8px 16px 10px; }
+.glide { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 14px; padding: 10px 16px 0; font-weight: 600; }
+#glide { width: 100%; height: 44px; margin: 0; accent-color: var(--black); }
+#more dl { grid-template-columns: 1fr 1fr; padding: 12px 16px 0; }
 #more h3 { padding: 26px 16px 0; font-size: 22px; font-weight: 800; }
 .about { padding: 12px 16px 0; color: var(--soft); max-width: 36em; }
 #more { padding-bottom: calc(var(--foot) + 28px); }
 
 /* ------------------------------------------------------------- board */
 
-#stage { position: fixed; inset: 0; overflow: hidden; touch-action: none; }
+#stage { position: fixed; inset: 0; padding-top: var(--top); overflow: hidden; touch-action: none; }
 #game { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
 #pause { position: absolute; top: calc(var(--top) + 12px); left: 8px; width: 48px; height: 48px; display: grid; place-items: center; }
 #pause::before { content: ''; position: absolute; inset: 7px; background: #8e8e94; z-index: -1; }
 #pause { z-index: 1; color: #fff; }
+#stage.flip #pause { top: auto; bottom: calc(var(--foot) + 12px); }
 #pause svg { width: 22px; height: 22px; }
 #count { position: absolute; inset: 0; z-index: 2; display: grid; place-items: center; font-size: 170px; font-weight: 900; color: #f0372c; pointer-events: none; -webkit-text-stroke: 16px #fff; paint-order: stroke fill; }
 #paused { position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column; background: var(--add); color: #000; }

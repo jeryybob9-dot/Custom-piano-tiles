@@ -19,6 +19,8 @@ To run it on a computer: `npm start`, then open http://localhost:8080. Keys D, F
 
 `js/chart.js` then lays the song on a four-lane grid. Every row is an even step of the beat and holds one tile or none, and every tile is the same size. Low levels use slow rows and favour strong beats; high levels split the beat finer and fill nearly every row. Higher notes lean right, and louder sections get busier. On fast levels, empty rows in loud passages are filled too, and piano chords are played one note after another.
 
+These levels are for Arcade.
+
 | Level | Tiles a second (typical) |
 | --- | --- |
 | Easy | 2 |
@@ -36,23 +38,25 @@ Slow or sparse piano pieces top out lower.
 
 Tap the black tiles from the bottom up and never touch a white one. One mistake ends the run in every mode.
 
-| Mode | How it works | Score |
-| --- | --- | --- |
-| Classic | The board moves only when you tap. Clear 25, 50, 100 or 200 tiles, or 50 on a 5×5 or 6×6 board | Fastest time |
-| Arcade | The board flows with the song, and gets a tenth faster each time the song comes round | Tiles tapped |
-| Zen | Like Classic, with 8, 15, 25 or 30 seconds on the clock | Tiles tapped |
-| Rush | Like Arcade, but always speeding up, to three times normal speed. Recordings rise in pitch as they speed up | Fastest 20 tiles in a row, in tiles a second |
-| Relay | 8 seconds to tap 50 tiles. Each 50 adds 8 more seconds | Tiles tapped |
-| Arcade+ | Arcade with a twist. Bomb: let the bombs go by. Mist: tiles stay hidden until they are close. Shift: tiles with an arrow jump lanes | Tiles tapped |
+| Mode | How it works | Choices | Score |
+| --- | --- | --- | --- |
+| Classic | The board moves only when you tap | 25, 50 or 100 tiles, Pro (50, never the same lane twice), 5×5, 6×6 | Fastest time |
+| Arcade | The board flows with the song, and gets a tenth faster each time round | Normal, Faster, Reverse, each at eight levels | Tiles tapped |
+| Zen | Like Classic, against the clock | 8, 15, 25, 30 or 60 seconds, Pro | Tiles tapped |
+| Rush | Starts at about 3.6 tiles a second and never stops speeding up. Recordings rise in pitch with it | Normal, Reverse, Pro | Speed reached, in tiles a second |
+| Relay | Tap 50 tiles in time to win the same time again. Less time brings more runs in one lane | 8, 10 or 12 seconds | Tiles tapped |
+| Arcade+ | A steady stream that slowly speeds up, with a twist | Bomb, Lightning, Mist, Cloudy, Unstable, Rotation, Shaky, Change, Shift, 5×5, 6×6, Shuffle | Tiles tapped |
+
+Only Arcade has the level slider. Classic, Zen and Relay go as fast as you do, and Rush and Arcade+ start everyone at the same pace, with a tile in every row. In a recording those rows are the division of its own beat nearest to that pace.
 
 - Early and late taps both count, as long as the tile is on the screen. In the modes that flow, a tile is missed only when it slides off the bottom.
-- Bests are kept for each song and level in Arcade, Rush and Arcade+, and shared by all songs in Classic, Zen and Relay.
+- Bests are kept for each song and level in Arcade, and for each choice in the other modes, whatever the song.
 - Songs you add play straight through. Built-in recordings also run without a break, but you only hear them while you keep tapping. On piano pieces every tap plays its own notes.
-- Tile colours can be changed, one or several at once.
+- Tile colours, and how smoothly the board follows your taps, are under More.
 
 ## Tests
 
-`npm test` renders songs with exactly known beat times (swing, waltz, drifting tempo, quiet intro and more) and checks the scanner finds them within a few milliseconds, then checks that tiles sit on an even grid, that every note belongs to exactly one tap, that each level is harder than the last, that songs loop on whole bars, and that Arcade+ never puts two things in one row.
+`npm test` renders songs with exactly known beat times (swing, waltz, drifting tempo, quiet intro and more) and checks the scanner finds them within a few milliseconds, then checks that tiles sit on an even grid, that every note belongs to exactly one tap, that each level is harder than the last, that songs loop on whole bars, that streams have one tile in every row, and that Pro boards never repeat a lane.
 
 ## Files
 
